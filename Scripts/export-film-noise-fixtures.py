@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Whole-graph flat-field statistics; native random samples intentionally differ from NumPy."""
-import dataclasses,json,os,pathlib,re,sys
+import os,dataclasses,json,os,pathlib,re,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'Reference/upstream/src'))
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES))
+sys.path.insert(0,str(UPSTREAM/'src'))
 os.environ.setdefault('NUMBA_NUM_THREADS','4');os.environ.setdefault('MPLBACKEND','Agg')
 import numpy as np
 from spektrafilm.runtime.params_builder import init_params,digest_params
@@ -38,6 +41,6 @@ for film in ['kodak_portra_400','kodak_gold_200','kodak_vision3_500t','fujifilm_
   lag=(centered[:,:-1]*centered[:,1:]).mean((0,1))/variance
   corr=np.corrcoef(flat,rowvar=False)
   cases.append(dict(name=film+'/'+mode,recipe=dict(filmID=film,printID='kodak_portra_endura',scanFilm=scan,numbers=numbers,flags=flags),mean=mean.tolist(),variance=variance.tolist(),lag=lag.tolist(),correlation=corr.tolist()))
-path=ROOT/'Reference/Fixtures/film-noise.json'
+path=FIXTURES/'film-noise.json'
 path.write_text(json.dumps(dict(width=width,height=height,input=.184,cases=cases),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported',len(cases),'whole-film statistical cases')

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Prepare attributed native model data from the pinned scientific reference."""
 import hashlib,json,math,os,pathlib,shutil,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('MPLBACKEND','Agg')
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('MPLBACKEND','Agg')
 import colour,numpy as np
 from spektrafilm.profiles.io import load_profile
 from spektrafilm.config import SPECTRAL_SHAPE,STANDARD_OBSERVER_CMFS
@@ -9,14 +12,15 @@ from spektrafilm.model.illuminants import standard_illuminant
 from spektrafilm.utils.io import read_neutral_print_filters
 from spektrafilm.utils.spectral_upsampling import HANATOS2025_SPECTRA_LUT,eval_spectral_bandpass_window,_quad2tri,_tri2quad,_illuminant_to_xy
 from spektrafilm.utils.gamut_compression import compress_xy,InputGamutCompressSpec
-F=ROOT/'Reference/Fixtures';OUT=ROOT/'SpektraCam/Resources/ModelData';OUT.mkdir(exist_ok=True)
+F=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else ROOT/'Reference/Fixtures'))
+OUT=ROOT/'SpektraCam/Resources/ModelData';OUT.mkdir(exist_ok=True)
 upsampling=json.loads((F/'upsampling-stages.json').read_text());gamut=json.loads((F/'gamut-stages.json').read_text())['cases'][0]
 tables=(F/'hanatos-tables.f64').read_bytes();assert hashlib.sha256(tables).hexdigest()==upsampling['tablesSHA256']
 profiles={};cmfs=np.asarray(STANDARD_OBSERVER_CMFS[:])
 spectra=np.asarray(HANATOS2025_SPECTRA_LUT,dtype='<f2');assert np.all(np.isfinite(spectra))
 spectral_size=spectra.shape[0];maps=bytearray();map_offsets={}
 grid=np.linspace(0,1,spectral_size);tc=np.stack(np.meshgrid(grid,grid,indexing='ij'),axis=-1);xy=_quad2tri(tc)
-for path in sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json')):
+for path in sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json')):
  p=load_profile(path.stem);m=p.data.density_curves_model
  light=standard_illuminant(p.info.viewing_illuminant)
  whiteXYZ=light@cmfs;whiteXY=colour.XYZ_to_xy(whiteXYZ)

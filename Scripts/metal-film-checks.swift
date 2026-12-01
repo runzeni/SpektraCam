@@ -12,9 +12,10 @@ private struct Fixture: Decodable { let width: Int, height: Int, input: [[Double
         }
         let gpu = try MetalFilmPipeline(sources: sources)
         let library = try ModelLibrary(directory: data)
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let fixture = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/spatial-pipeline.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("spatial-pipeline.json")))
         let input = fixture.input.map { SIMD4<Float>(Float($0[0]), Float($0[1]), Float($0[2]), 1) }
         var count = 0
         var maximum = 0.0

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Spatial pipeline fixtures from pinned runtime; stochastic stages are explicitly off."""
-import dataclasses,json,os,pathlib,re,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'))
+import os,dataclasses,json,os,pathlib,re,sys
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES));sys.path.insert(0,str(UPSTREAM/'src'))
 os.environ.setdefault('NUMBA_NUM_THREADS','4');os.environ.setdefault('MPLBACKEND','Agg')
 import numpy as np
 from spektrafilm.runtime.params_builder import init_params,digest_params
@@ -31,7 +34,7 @@ def add(film,paper,scan,numbers=None,flags=None,choices=None):
  output=simulate(image,p,digest_params_first=False)
  assert np.all(np.isfinite(output))
  cases.append(dict(recipe=dict(filmID=film,printID=paper,scanFilm=scan,numbers=numbers,flags=flags,choices=choices),expected=output.reshape(-1,3).tolist()))
-for path in sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json')):
+for path in sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json')):
  film=load_profile(path.stem)
  if film.info.stage=='filming':add(film.info.stock,film.info.target_print or 'kodak_portra_endura',film.is_positive)
 for stock in ['kodak_portra_400','kodak_gold_200','kodak_vision3_500t','fujifilm_velvia_100']:
@@ -50,7 +53,7 @@ add('kodak_vision3_500t','kodak_2383',False,
  flags={'camera.diffusion_filter.active':True,'enlarger.diffusion_filter.active':True},
  choices={'camera.diffusion_filter.filter_family':'black_pro_mist','enlarger.diffusion_filter.filter_family':'cinebloom'})
 add('fujifilm_velvia_100','kodak_portra_endura',True,flags={'enlarger.diffusion_filter.active':True})
-papers=[load_profile(p.stem) for p in sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json'))]
+papers=[load_profile(p.stem) for p in sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json'))]
 for paper in [p.info.stock for p in papers if p.info.stage=='printing']:
  for black,white in [(True,False),(False,True),(True,True)]:
   add('kodak_portra_400',paper,False,flags={'scanner.black_correction':black,'scanner.white_correction':white})
@@ -63,5 +66,5 @@ for film in ['kodak_portra_400','kodak_vision3_500t','fujifilm_provia_100f']:
   'camera.filter_uv[0]':.65,'camera.filter_uv[1]':430,'camera.filter_uv[2]':12,
   'camera.filter_ir[0]':.8,'camera.filter_ir[1]':655,'camera.filter_ir[2]':25},
   flags={'scanner.black_correction':True,'scanner.white_correction':True})
-(ROOT/'Reference/Fixtures/spatial-pipeline.json').write_text(json.dumps(dict(width=16,height=12,input=image.reshape(-1,3).tolist(),cases=cases),allow_nan=False,separators=(',',':'))+'\n')
+(FIXTURES/'spatial-pipeline.json').write_text(json.dumps(dict(width=16,height=12,input=image.reshape(-1,3).tolist(),cases=cases),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported',len(cases),'spatial pipeline reference cases; stochastic effects off, 8 µm synthetic pitch')

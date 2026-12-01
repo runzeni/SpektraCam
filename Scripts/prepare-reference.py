@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Download the pinned upstream source for an isolated numerical reference."""
-import hashlib,io,json,pathlib,tarfile,urllib.request
+import hashlib,io,json,os,pathlib,tarfile,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 REV='3bb2c2d2801ff68b92019cf1dbcbb133d60832bc'
-DEST=ROOT/'Reference'/'upstream'
+DEFAULT_UPSTREAM=pathlib.Path('/Users/runzeni/dev/_Workspace/SpektraCam_Local/Upstream/upstream')
+DEST=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (DEFAULT_UPSTREAM if DEFAULT_UPSTREAM.parent.exists() else ROOT/'Reference'/'upstream'))
 URL=f'https://codeload.github.com/andreavolpato/spektrafilm/tar.gz/{REV}'
 if (DEST/'reference-source.json').exists():
  print('Pinned source already prepared.');raise SystemExit

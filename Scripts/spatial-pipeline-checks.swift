@@ -5,9 +5,10 @@ private struct Fixture: Decodable { let width: Int, height: Int, input: [[Double
 @main struct Checks {
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let fixture = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/spatial-pipeline.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("spatial-pipeline.json")))
         let library = try ModelLibrary(
             directory: root.appendingPathComponent("SpektraCam/Resources/ModelData"))
         let input = fixture.input.map(ModelLibrary.vector)

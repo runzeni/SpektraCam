@@ -57,8 +57,9 @@ import Metal
       "scope":
         "Mac GPU synthetic full film graph with grain, halation, spatial DIR, print glare and scan sharpening. Cached 0 EV; input copies, encoding and Float32 readback included. Not an iPhone measurement.",
     ]
-    let output = root.appendingPathComponent(
-      "Reference/results/film-benchmark-" + configuration + ".json")
+    let results = ProcessInfo.processInfo.environment["SPEKTRACAM_RESULTS"].map(URL.init(fileURLWithPath:)) ?? URL(fileURLWithPath: "/private/tmp/spektrafilm-build/results")
+    let output = results.appendingPathComponent(
+      "film-benchmark-" + configuration + ".json")
     try FileManager.default.createDirectory(
       at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])

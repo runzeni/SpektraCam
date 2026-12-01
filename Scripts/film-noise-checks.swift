@@ -14,9 +14,10 @@ private struct Fixture: Decodable { let width: Int, height: Int, input: Double, 
         }
         let gpu = try MetalFilmPipeline(sources: sources)
         let library = try ModelLibrary(directory: data)
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let fixture = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/film-noise.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("film-noise.json")))
         let count = fixture.width * fixture.height
         let input = Array(
             repeating: SIMD4<Float>(Float(fixture.input), Float(fixture.input), Float(fixture.input), 1),
@@ -76,7 +77,8 @@ private struct Fixture: Decodable { let width: Int, height: Int, input: Double, 
                 "variance": [variance.x, variance.y, variance.z], "lag": [lag.x, lag.y, lag.z],
             ])
         }
-        let destination = root.appendingPathComponent("Reference/results/film-noise.json")
+        let results = ProcessInfo.processInfo.environment["SPEKTRACAM_RESULTS"].map(URL.init(fileURLWithPath:)) ?? URL(fileURLWithPath: "/private/tmp/spektrafilm-build/results")
+        let destination = results.appendingPathComponent("film-noise.json")
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(

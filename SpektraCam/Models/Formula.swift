@@ -105,7 +105,7 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
 
     // MARK: File
 
-    private static let darkroomKeys = ["printLayout", "filmEdgeSelection", "filmEdgeLayout", "distress"]
+    private static let darkroomKeys = ["printLayout", "filmEdgeSelection", "filmEdgeLayout", "distress", "dateBack"]
     private struct File: Encodable {
         let format: Int, id: UUID, name: String, note: String, created: Date
         let parts: [String: Int]

@@ -8,6 +8,8 @@ import OSLog
     let id = UUID()
     let photo: ImportedPhoto
     let sourceFilename: String?
+    let photoCaptureDate: Date?
+    let photoMetadata: PhotoMetadata?
     let luts: LUTLibrary?
     @ObservationIgnored private let uneditedRecipe: EditRecipe
     var recipe: EditRecipe { didSet { luts?.protect(id, ids: usedLUTIdentifiers) } }
@@ -77,10 +79,13 @@ import OSLog
 
     init(
         photo: ImportedPhoto, recipe restored: EditRecipe? = nil, luts: LUTLibrary? = nil,
-        resources: FilmRenderResources? = nil, sourceFilename: String? = nil
+        resources: FilmRenderResources? = nil, sourceFilename: String? = nil,
+        captureDate: Date? = nil, metadata: PhotoMetadata? = nil
     ) {
         self.photo = photo
         self.sourceFilename = sourceFilename
+        self.photoCaptureDate = captureDate ?? photo.metadata.capturedAt
+        self.photoMetadata = metadata ?? photo.metadata
         self.luts = luts
         let prefersDeep = photo.sourceDescription?.prefersDeepPipeline ?? (photo.preview.bitsPerComponent > 10)
         self.sourcePrefersDeep = prefersDeep
@@ -91,7 +96,9 @@ import OSLog
             source: photo.preview, directory: Bundle.main.resourceURL!, data: photo.data,
             temperature: photo.rawTemperature, lutDirectory: luts?.directory,
             resources: resources, sourceType: photo.sourceType,
-            description: photo.sourceDescription, sourceFilename: sourceFilename
+            description: photo.sourceDescription, sourceFilename: sourceFilename,
+            captureDate: captureDate ?? photo.metadata.capturedAt,
+            metadata: metadata ?? photo.metadata
         )
         let original = EditorDefaults.originalRecipe(
             temperature: nil,

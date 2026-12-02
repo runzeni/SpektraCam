@@ -168,7 +168,8 @@ actor LibraryImages {
             data: source.data, temperature: source.description.temperature,
             lutDirectory: files.root.appendingPathComponent("LUTs"), previewMaximum: maximum,
             resources: resources, sourceType: source.description.type,
-            description: source.description, cachesIntermediates: false)
+            description: source.description, cachesIntermediates: false,
+            captureDate: photo.date, metadata: photo.metadata)
         let cropped = try await renderer.renderPresentation(recipe, maximum: maximum)
         try Task.checkCancellation()
         if thumbnail { return try await files.storeThumbnail(cropped, photo: photo) }

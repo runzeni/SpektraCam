@@ -10,6 +10,9 @@ struct DarkroomView: View {
     @Binding var edge: FilmEdgeLayout?
     @Binding var edgeSelection: FilmEdgeSelection?
     var cleanDistress: Binding<FilmEdgeDistress?> = .constant(nil)
+    var dateBack: Binding<DateBackConfig?> = .constant(nil)
+    var captureDate: Date? = nil
+    var metadata: PhotoMetadata? = nil
     var renderedEdge: FilmEdgeLayout? = nil
     var resolvedType: FilmEdgeType = .negativePrint
     var adjustCrop: () -> Void = {}
@@ -23,6 +26,7 @@ struct DarkroomView: View {
     var onDiscreteLayoutChange: ((PrintLayout?) -> Void)? = nil
     var onDiscreteEdgeChange: ((FilmEdgeLayout?) -> Void)? = nil
     var onDiscreteCleanDistressChange: ((FilmEdgeDistress?) -> Void)? = nil
+    var onDiscreteDateBackChange: ((DateBackConfig?) -> Void)? = nil
     var onSwitchPresentation: ((Bool) -> Void)? = nil
     var onDistressEdited: ((FilmEdgeDistress?) -> Void)? = nil
     /// Full-resolution pixels for the loupe, when the workspace has rendered them.
@@ -38,7 +42,7 @@ struct DarkroomView: View {
     @AppStorage("darkroom.light.on") private var tableLit = true
     @State private var expanded = false
     @State private var tab: Tab = .cleanPrint
-    private enum Tab: String { case cleanPrint, filmEdge, distress }
+    private enum Tab: String { case cleanPrint, filmEdge, distress, date }
     private var resolvedLoupeAnchor: Binding<CGPoint?> { loupeAnchor ?? $fallbackLoupeAnchor }
     /// A film-edge enlarger print starts on 5 × 7; anything else starts as the photo itself.
     private var current: PrintLayout {
@@ -91,9 +95,9 @@ struct DarkroomView: View {
         }
         .onAppear { tab = edge != nil ? .filmEdge : .cleanPrint }
         .onChange(of: edge != nil) { oldHasEdge, hasEdge in
-            if oldHasEdge && !hasEdge && cleanDistress.wrappedValue == nil {
+            if oldHasEdge && !hasEdge && cleanDistress.wrappedValue == nil && tab != .date {
                 tab = .cleanPrint
-            } else if tab != .distress {
+            } else if tab != .distress && tab != .date {
                 tab = hasEdge ? .filmEdge : .cleanPrint
             }
         }
@@ -132,6 +136,7 @@ struct DarkroomView: View {
                         (Tab.cleanPrint, String(localized: "darkroom.clean_print", defaultValue: "Clean print")),
                         (.filmEdge, String(localized: "darkroom.film_edge", defaultValue: "Film edge")),
                         (.distress, String(localized: "darkroom.distress", defaultValue: "Distress")),
+                        (.date, String(localized: "darkroom.date", defaultValue: "Date")),
                     ],
                     selection: Binding(
                         get: { tab },
@@ -146,7 +151,7 @@ struct DarkroomView: View {
                                 if edge == nil {
                                     if let onSwitchPresentation { onSwitchPresentation(true) } else { edge = FilmEdgeLayout.newDefault() }
                                 }
-                            case .distress:
+                            case .distress, .date:
                                 break
                             }
                         }),
@@ -166,6 +171,8 @@ struct DarkroomView: View {
                         if showsEasel { easelControls }
                     case .distress:
                         distressControls
+                    case .date:
+                        dateBackControls
                     }
                 }
                 .font(.footnote).padding(16)
@@ -285,6 +292,184 @@ struct DarkroomView: View {
     }
 
     // MARK: Gate — the camera and holder. Fixed per setup, remembered for the next edit.
+    private var dateConfig: DateBackConfig { dateBack.wrappedValue ?? DateBackConfig() }
+    private func setDateBack(_ change: (inout DateBackConfig) -> Void) {
+        var next = dateConfig
+        change(&next)
+        let stored: DateBackConfig? = next.enabled ? next : nil
+        dateBack.wrappedValue = stored
+    }
+    private func setDiscreteDateBack(_ change: (inout DateBackConfig) -> Void) {
+        var next = dateConfig
+        change(&next)
+        let stored: DateBackConfig? = next.enabled ? next : nil
+        if let onDiscreteDateBackChange {
+            onDiscreteDateBackChange(stored)
+        } else {
+            dateBack.wrappedValue = stored
+        }
+    }
+    private var dateBackControls: some View {
+        let cfg = dateConfig
+        let styles = cfg.resolvedStylesAvailable(for: edge)
+        let activeStyle = styles.contains(cfg.style) ? cfg.style : cfg.resolvedStyle
+        return VStack(alignment: .leading, spacing: 12) {
+            AdaptiveToggle(
+                String(localized: "darkroom.date.enable", defaultValue: "Date & Data Back"),
+                isOn: Binding(
+                    get: { cfg.enabled },
+                    set: { enabled in setDiscreteDateBack { $0.enabled = enabled } }
+                )
+            )
+            .accessibilityIdentifier("darkroom.date.enabled")
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(String(localized: "darkroom.date.style", defaultValue: "Style"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                PanelTabs(
+                    options: styles.map { ($0, $0.title) },
+                    selection: Binding(
+                        get: { activeStyle },
+                        set: { nextStyle in setDiscreteDateBack { $0.style = nextStyle; $0.enabled = true } }
+                    ),
+                    prefix: "darkroom.date.style.",
+                    surface: .inPanel
+                )
+            }
+
+            HStack {
+                Text(String(localized: "darkroom.date.format", defaultValue: "Format"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    ForEach(DateBackConfig.ContentMode.allCases) { mode in
+                        Button(mode.title) {
+                            setDiscreteDateBack {
+                                $0.content = mode
+                                $0.enabled = true
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(cfg.content.title)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color.secondary.opacity(0.14), in: .capsule)
+                }
+                .accessibilityIdentifier("darkroom.date.content")
+            }
+
+            if cfg.content == .autoboyCaption {
+                HStack {
+                    Text(String(localized: "darkroom.date.preset_phrase", defaultValue: "Caption"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Menu {
+                        ForEach(DateBackConfig.AutoboyPhrase.allCases) { phrase in
+                            Button(phrase.stampText) {
+                                setDiscreteDateBack {
+                                    $0.autoboyPhrase = phrase
+                                    $0.enabled = true
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(cfg.autoboyPhrase.stampText)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.secondary.opacity(0.14), in: .capsule)
+                    }
+                    .accessibilityIdentifier("darkroom.date.phrase")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(String(localized: "darkroom.date.tone", defaultValue: "LED Spectrum"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                PanelTabs(
+                    options: DateBackConfig.LEDTone.allCases.map { ($0, $0.title) },
+                    selection: Binding(
+                        get: { cfg.ledTone },
+                        set: { tone in setDiscreteDateBack { $0.ledTone = tone } }
+                    ),
+                    prefix: "darkroom.date.tone.",
+                    surface: .inPanel
+                )
+            }
+
+            NumericControl(
+                title: String(localized: "darkroom.date.intensity", defaultValue: "Exposure"),
+                value: Binding(
+                    get: { cfg.intensity },
+                    set: { v in setDateBack { $0.intensity = min(max(v, -1.5), 1.5) } }
+                ),
+                range: -1.5...1.5, step: 0.1, minimum: -1.5, maximum: 1.5, unit: "EV",
+                identifier: "darkroom.date.intensity", defaultValue: 0.0, fillOrigin: 0.0,
+                onEditingChanged: onEditingChanged)
+
+            NumericControl(
+                title: String(localized: "darkroom.date.glow", defaultValue: "Halation Glow"),
+                value: Binding(
+                    get: { cfg.glow * 100 },
+                    set: { v in setDateBack { $0.glow = min(max(v / 100, 0), 1) } }
+                ),
+                range: 0...100, step: 5, minimum: 0, maximum: 100, unit: "%",
+                identifier: "darkroom.date.glow", defaultValue: 50, fillOrigin: 0,
+                onEditingChanged: onEditingChanged)
+
+            if !cfg.resolvedStyle.isRebate {
+                PanelTabs(
+                    options: DateBackConfig.Corner.allCases.map { ($0, $0.title) },
+                    selection: Binding(
+                        get: { cfg.corner },
+                        set: { corner in setDiscreteDateBack { $0.corner = corner } }
+                    ),
+                    prefix: "darkroom.date.corner.",
+                    surface: .inPanel
+                )
+                AdaptiveToggle(
+                    String(localized: "darkroom.date.vertical_fixed", defaultValue: "Rotate on vertical frame"),
+                    isOn: Binding(
+                        get: { cfg.cameraFixedVerticalRotation },
+                        set: { rotated in setDiscreteDateBack { $0.cameraFixedVerticalRotation = rotated } }
+                    )
+                )
+                .accessibilityIdentifier("darkroom.date.vertical")
+            }
+
+            if !cfg.content.requiresAlphaMatrix {
+                AdaptiveToggle(
+                    String(localized: "darkroom.date.custom_date", defaultValue: "Custom date"),
+                    isOn: Binding(
+                        get: { cfg.overrideDate != nil },
+                        set: { custom in
+                            setDiscreteDateBack {
+                                $0.overrideDate = custom ? (captureDate ?? Date()) : nil
+                            }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("darkroom.date.customDateToggle")
+                if let chosen = cfg.overrideDate {
+                    DatePicker(
+                        String(localized: "darkroom.date.date_picker", defaultValue: "Stamp Date"),
+                        selection: Binding(
+                            get: { chosen },
+                            set: { newDate in setDiscreteDateBack { $0.overrideDate = newDate } }
+                        ),
+                        displayedComponents: cfg.content == .dateAndTime ? [.date, .hourAndMinute] : [.date]
+                    )
+                    .datePickerStyle(.compact)
+                    .accessibilityIdentifier("darkroom.date.picker")
+                }
+            }
+        }
+    }
+
     private var gate: FilmEdgeGate { edge?.gate ?? FilmEdgeGate() }
     private var gateControls: some View {
         let activeEdge = edge ?? fallbackEdge

@@ -227,7 +227,8 @@ struct LibraryView: View {
                                             id: $0.id, name: $0.filename,
                                             source: library.files.sourceURL($0),
                                             recipe: try library.recipe($0.id),
-                                            width: $0.metadata.width, height: $0.metadata.height)
+                                            width: $0.metadata.width, height: $0.metadata.height,
+                                            date: $0.date, metadata: $0.metadata)
                                     }
                                     if !items.isEmpty { batchRequest = BatchRequest(items: items) }
                                 } catch { failure = error.localizedDescription }

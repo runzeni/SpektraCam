@@ -21,6 +21,8 @@ actor PhotoRenderer {
     private let sourceFilename: String?
     private let sourceDescription: PhotoSource.Description?
     private let sourcePrefersDeep: Bool
+    private let captureDate: Date?
+    private let metadata: PhotoMetadata?
     private final class PreviewState {
         let maximum: Int
         let decoder: SourceImageRenderer.Decoder
@@ -83,9 +85,12 @@ actor PhotoRenderer {
         lutDirectory: URL? = nil, previewMaximum: Int = PreviewQuality.editorMaximum,
         resources: FilmRenderResources? = nil,
         sourceType: String? = nil, description: PhotoSource.Description? = nil,
-        sourceFilename: String? = nil, cachesIntermediates: Bool = true
+        sourceFilename: String? = nil, cachesIntermediates: Bool = true,
+        captureDate: Date? = nil, metadata: PhotoMetadata? = nil
     ) {
         self.sourceFilename = sourceFilename
+        self.captureDate = captureDate
+        self.metadata = metadata
         self.source = source
         self.previewMaximum = previewMaximum
         self.cachesIntermediates = cachesIntermediates
@@ -245,7 +250,15 @@ actor PhotoRenderer {
         let plan = try RenderMemoryBudget.check(
             width: input.width, height: input.height, recipe: recipe)
         if !recipe.look.enabled {
-            return try neutralFrame(input, recipe: recipe)
+            let stampedInput: SourceImageRenderer.Input
+            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
+                stampedInput = try DateBackRenderer.exposeLinear(
+                    input, config: dateBack, recipe: recipe, captureDate: captureDate,
+                    metadata: metadata, library: nil, sceneExposureScale: 1.0, isLinearScene: false)
+            } else {
+                stampedInput = input
+            }
+            return try neutralFrame(stampedInput, recipe: recipe)
         }
         let (library, gpu) = try await renderResources.load()
         try Task.checkCancellation()
@@ -441,8 +454,19 @@ actor PhotoRenderer {
         recipe.numbers["film_render.halation.scatter_amount"] = min(
             max(recipe.number("film_render.halation.scatter_amount"), 0), 1)
         if recipe.look.mode == .lut {
+            let lutInput: SourceImageRenderer.Input
+            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
+                var stampRecipe = recipe
+                if framing != nil { stampRecipe.crop = CropSelection() }
+                lutInput = try DateBackRenderer.exposeLinear(
+                    input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
+                    metadata: metadata, library: library, sceneExposureScale: 1.0,
+                    isLinearScene: false)
+            } else {
+                lutInput = input
+            }
             let frames = try await effectFrames(
-                input, recipe: recipe, library: library, gpu: gpu, preview: preview, state: cache,
+                lutInput, recipe: recipe, library: library, gpu: gpu, preview: preview, state: cache,
                 plan: plan)
             let residual: (CGImage, CGImage)? = frames.1.flatMap { dirty in
                 frames.2.map { (dirty, $0) }
@@ -464,10 +488,26 @@ actor PhotoRenderer {
             film = cached
         } else {
             let pipeline = try await renderResources.pipeline(recipe)
+            let autoEV = try exposure(recipe, library: library, state: cache)
+            let filmInput: SourceImageRenderer.Input
+            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
+                var stampRecipe = recipe
+                if framing != nil { stampRecipe.crop = CropSelection() }
+                let scale = pow(
+                    2,
+                    autoEV + recipe.number("camera.exposure_compensation_ev")
+                        + recipe.tone.rawStage.exposureEV)
+                filmInput = try DateBackRenderer.exposeLinear(
+                    input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
+                    metadata: metadata, library: library, sceneExposureScale: scale,
+                    isLinearScene: true)
+            } else {
+                filmInput = input
+            }
             // With nothing to grade afterwards, a tiled render writes the finished 8-bit image.
             film = try await filmImage(
-                input, pipeline: pipeline, gpu: gpu,
-                autoExposureEV: exposure(recipe, library: library, state: cache),
+                filmInput, pipeline: pipeline, gpu: gpu,
+                autoExposureEV: autoEV,
                 finished: !workingOutput && recipe.mix >= 1 && recipe.tone.outputStage.isIdentity,
                 plan: plan)
             if preview {
@@ -1290,8 +1330,20 @@ actor PhotoRenderer {
         // stop inside the penumbra; otherwise its own developed image shows as a rim.
         var materialGeometry = geometry
         materialGeometry.erodesGate = composes
+        var matchedInput = input
+        if !composes, let dateBack = original.activeDateBack, dateBack.isActiveInFrame {
+            var stampRecipe = material
+            stampRecipe.crop = CropSelection()
+            let scale = pow(
+                2,
+                autoEV + material.number("camera.exposure_compensation_ev")
+                    + material.tone.rawStage.exposureEV)
+            matchedInput = try DateBackRenderer.exposeLinear(
+                input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
+                metadata: metadata, library: library, sceneExposureScale: scale, isLinearScene: true)
+        }
         var image = try await filmImage(
-            FilmEdgeRenderer.padded(input, geometry: geometry), pipeline: pipeline, gpu: gpu,
+            FilmEdgeRenderer.padded(matchedInput, geometry: geometry), pipeline: pipeline, gpu: gpu,
             autoExposureEV: autoEV, edge: materialGeometry,
             finished: !composes && original.tone.outputStage.isIdentity, plan: edgePlan)
         try Task.checkCancellation()
@@ -1368,8 +1420,11 @@ actor PhotoRenderer {
                 finished: original.tone.outputStage.isIdentity)
         }
         try Task.checkCancellation()
-        return try FilmEdgeRenderer.restoringPaper(
-            ToneRenderer.render(image, tone: original.tone.outputStage), geometry: geometry)
+        let toned = try ToneRenderer.render(image, tone: original.tone.outputStage)
+        let withRebate = try DateBackRenderer.imprintRebateIfNeeded(
+            toned, geometry: geometry, config: original.activeDateBack,
+            captureDate: captureDate, metadata: metadata)
+        return try FilmEdgeRenderer.restoringPaper(withRebate, geometry: geometry)
     }
 
     /// Native pixel size of the picture alone (crop, plus its film edge) and of the whole output
@@ -1549,7 +1604,8 @@ actor PhotoRenderer {
         try Task.checkCancellation()
         let url = try PhotoExporter.write(
             image, format: format, quality: quality,
-            sourceData: data, sourceType: sourceType, sourceFilename: sourceFilename)
+            sourceData: data, sourceType: sourceType, sourceFilename: sourceFilename,
+            captureDate: captureDate)
         if Task.isCancelled {
             try? FileManager.default.removeItem(at: url)
             throw CancellationError()

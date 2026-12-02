@@ -135,6 +135,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
     var filmEdgeSelection: FilmEdgeSelection?
     var filmEdgeLayout: FilmEdgeLayout?
     var distress: FilmEdgeDistress?
+    var dateBack: DateBackConfig?
     var temperature: Double?
     var numbers: [String: Double] = [:]
     var flags: [String: Bool] = [:]
@@ -145,7 +146,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         case source, tone, look, monochromeGrain, mix, version, upstreamRevision, filmID, printID,
             scanFilm,
             crop,
-            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, temperature,
+            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, dateBack, temperature,
             numbers,
             flags, choices
     }
@@ -174,6 +175,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         filmEdgeSelection = try values.decodeIfPresent(FilmEdgeSelection.self, forKey: .filmEdgeSelection)
         filmEdgeLayout = try values.decodeIfPresent(FilmEdgeLayout.self, forKey: .filmEdgeLayout)
         distress = try values.decodeIfPresent(FilmEdgeDistress.self, forKey: .distress)
+        dateBack = try values.decodeIfPresent(DateBackConfig.self, forKey: .dateBack)
         temperature = try values.decodeIfPresent(Double.self, forKey: .temperature)
         numbers = try values.decodeIfPresent([String: Double].self, forKey: .numbers) ?? [:]
         flags = try values.decodeIfPresent([String: Bool].self, forKey: .flags) ?? [:]
@@ -203,6 +205,9 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         choices = choices.filter { ParameterDefinition.byPath[$0.key]?.defaultChoice != $0.value }
         if filmEdgeLayout != nil || (distress?.hasCleanPrintEffects != true && distress?.scratchesInImage != true) {
             distress = nil
+        }
+        if dateBack?.enabled != true {
+            dateBack = nil
         }
     }
     /// Switch the reference film stock used for grain & halation when in 3D LUT mode.
@@ -238,7 +243,17 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         copy.filmEdgeSelection = nil
         copy.filmEdgeLayout = nil
         copy.distress = nil
+        if let active = activeDateBack, active.isActiveInFrame {
+            copy.dateBack = active
+            copy.crop = crop
+            copy.geometry = geometry.orientationOnly
+        } else {
+            copy.dateBack = nil
+        }
         return copy
+    }
+    var activeDateBack: DateBackConfig? {
+        dateBack?.enabled == true ? dateBack : nil
     }
     var activeCleanPrintDistress: FilmEdgeDistress? {
         filmEdgeLayout == nil ? distress.flatMap { $0.hasCleanPrintEffects ? $0 : nil } : nil

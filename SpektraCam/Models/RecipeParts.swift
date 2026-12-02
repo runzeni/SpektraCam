@@ -101,6 +101,7 @@ nonisolated extension EditRecipe {
                 if darkroom { result.filmEdgeSelection = source.filmEdgeSelection }
             case .filmEdgeLayout: if darkroom { result.filmEdgeLayout = source.filmEdgeLayout }
             case .distress: if darkroom { result.distress = source.distress }
+            case .dateBack: if darkroom { result.dateBack = source.dateBack?.portableCopy }
             case .crop, .geometry: break  // The photograph's own framing.
             case .version, .upstreamRevision: break  // The caller pastes within one film model.
             }
@@ -126,7 +127,7 @@ nonisolated extension EditRecipe {
             return true
         case .darkroom:
             return printLayout != nil || filmEdgeLayout != nil || filmEdgeSelection != nil
-                || activeCleanPrintDistress != nil
+                || activeCleanPrintDistress != nil || activeDateBack != nil
         }
     }
     func has(_ part: Part) -> Bool {
@@ -144,6 +145,7 @@ nonisolated struct LookClip: Equatable, Sendable {
         var copy = recipe
         copy.crop = CropSelection()
         copy.geometry = ImageGeometry()
+        copy.dateBack = copy.dateBack?.portableCopy
         self.recipe = copy
         self.sourceID = sourceID
     }

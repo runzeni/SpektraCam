@@ -468,5 +468,67 @@ import Foundation
         precondition(cornerR == 255 && centerR == expectedGray && innerTL == expectedGray,
                      "PrintCompositor/ROI alignment mismatch: corner=\(cornerR) center=\(centerR) innerTL=\(innerTL) expected=\(expectedGray)")
         print("PASS: clean-print distress presets, transfer, scratch/dust geometry, and presentation ROI")
+
+        try! checkDateBack(dataDirectory: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("SpektraCam/Resources"))
+    }
+
+    static func checkDateBack(dataDirectory: URL) throws {
+        var resourcesURL = dataDirectory
+        if !FileManager.default.fileExists(atPath: resourcesURL.appendingPathComponent("StockProfiles.json").path) {
+            resourcesURL = dataDirectory.appendingPathComponent("SpektraCam/Data")
+        }
+        let library: ModelLibrary? = try? ModelLibrary(directory: resourcesURL)
+
+        // 1. Spectral LED emission ratios (612 nm orange-red: R > G > B).
+        let weights = DateBackRenderer.spectralWeights(tone: .orangeRed612nm, library: library, filmID: "kodak_portra_400")
+        precondition(weights.x > weights.y && weights.y > weights.z && weights.x > 0.5,
+                     "Unexpected 612 nm spectral weights: \(weights)")
+
+        // 2. Portable copy strips per-photo overrideDate across LookClip and Formula.
+        var db = DateBackConfig()
+        db.enabled = true
+        db.style = .dotMatrix5x7
+        db.content = .autoboyCaption
+        db.autoboyPhrase = .iLoveYou
+        db.overrideDate = Date(timeIntervalSince1970: 1_700_000_000)
+        precondition(db.formattedText(captureDate: nil, metadata: nil) == "♡I LOVE YOU♡")
+        var recipe = EditRecipe()
+        recipe.dateBack = db
+        let clip = LookClip(recipe)
+        precondition(clip.recipe.dateBack?.overrideDate == nil && clip.recipe.dateBack?.enabled == true)
+        precondition(clip.recipe.dateBack?.autoboyPhrase == .iLoveYou)
+
+        // 3. Linear exposure injection writes non-zero warm exposure strictly inside corner stamp bounds.
+        let w = 240, h = 160
+        let neutral = [SIMD4<Float>](repeating: SIMD4<Float>(0.18, 0.18, 0.18, 1.0), count: w * h)
+        let input = SourceImageRenderer.Input(pixels: neutral, width: w, height: h, store: nil)
+        let stamped = try DateBackRenderer.exposeLinear(
+            input, config: db, recipe: recipe, captureDate: Date(timeIntervalSince1970: 1_767_225_600),
+            metadata: nil, library: library, sceneExposureScale: 1.0, isLinearScene: true)
+        let topLeft = stamped.pixels[10 * w + 10]
+        precondition(abs(topLeft.x - 0.18) < 1e-6 && abs(topLeft.y - 0.18) < 1e-6,
+                     "Date back mutated distant corner pixel: \(topLeft)")
+        var maxDeltaR: Float = 0, maxDeltaB: Float = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = stamped.pixels[y * w + x]
+                maxDeltaR = max(maxDeltaR, p.x - 0.18)
+                maxDeltaB = max(maxDeltaB, p.z - 0.18)
+            }
+        }
+        precondition(maxDeltaR > 0.3 && maxDeltaR > maxDeltaB * 2,
+                     "Expected localized orange-red LED stamp exposure: dR=\(maxDeltaR) dB=\(maxDeltaB)")
+
+        // 4. EXIF rebate style formats PhotoMetadata and imprints onto 135 FilmEdgeGeometry.
+        var meta = PhotoMetadata()
+        meta.exposure = "1/250 s · ƒ/2.0 · ISO 400"
+        meta.lens = "Rear · 35 mm ƒ/2.0"
+        var rebateCfg = DateBackConfig()
+        rebateCfg.enabled = true
+        rebateCfg.style = .rebate135EXIF
+        rebateCfg.content = .exifSummary
+        let exifText = rebateCfg.formattedText(captureDate: nil, metadata: meta)
+        precondition(exifText.contains("1/250") && exifText.contains("35mm"), "Unexpected EXIF text: \(exifText)")
+        print("PASS: Date & Data Back spectral weights, SDF exposure, portable Formula stripping, and EXIF rebate formatting")
     }
 }

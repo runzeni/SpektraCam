@@ -73,19 +73,19 @@ checks['editor-benchmark'] = (checks['processed-export'][0], ['.'])
 checks['lut-grain'] = (checks['processed-export'][0], ['.'])
 checks['film-edge'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer', 'BatchPhotoExporter'])), ['.'])
 checks['darkroom-orientation'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer'])), ['.'])
-checks['darkroom'] = (list(dict.fromkeys(checks['export'][0] + checks['recipe'][0] + ['PrintCompositor'])), [])
+checks['darkroom'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer'])), ['.'])
 checks['precision'] = (checks['library'][0], ['.'])
 checks['camera'] = (list(dict.fromkeys(checks['library'][0] + ['PhotoMetadata','CameraLocation','CameraMeter','CameraPreview','CameraService','CameraModel'])), ['.'])
 for files, arguments in checks.values():
  if any(f.startswith('Metal') or f == 'ToneRenderer' for f in files) and 'MetalDispatch' not in files: files.append('MetalDispatch')
  if any(f in files for f in ['MetalFilmPipeline','SourceImageRenderer','ToneRenderer']) and 'PixelStore' not in files: files.append('PixelStore')
  if 'EditRecipe' in files:
-  for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink']:
+  for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink', 'PhotoMetadata', 'DateBackConfig']:
    if dependency not in files: files.append(dependency)
  if 'SourceImageRenderer' in files and 'GeometryRenderer' not in files: files.append('GeometryRenderer')
  if 'PhotoLibrary' in files and 'Log' not in files: files.append('Log')
  if 'PhotoRenderer' in files:
-  for dependency in ['PrintCompositor', 'FilmEdgeRenderer']:
+  for dependency in ['PrintCompositor', 'FilmEdgeRenderer', 'DateBackRenderer']:
    if dependency not in files: files.append(dependency)
  if any(f in files for f in ['BatchExportModel', 'PhotoThumbnail', 'ParameterControl', 'FormulaViews', 'CameraModel']) and 'Haptics' not in files:
   files.append('Haptics')

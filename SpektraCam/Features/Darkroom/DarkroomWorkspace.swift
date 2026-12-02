@@ -223,6 +223,9 @@ struct DarkroomWorkspace: View {
             }),
             edgeSelection: session.binding(\.filmEdgeSelection, key: "darkroom.edge.selection"),
             cleanDistress: session.binding(\.distress, key: "darkroom.distress"),
+            dateBack: session.binding(\.dateBack, key: "darkroom.dateBack"),
+            captureDate: session.photoCaptureDate,
+            metadata: session.photoMetadata,
             renderedEdge: canvas.renderedEdge,
             resolvedType: session.recipe.resolvedFilmEdgeType,
             adjustCrop: { adjustCrop(false) },
@@ -244,6 +247,9 @@ struct DarkroomWorkspace: View {
             },
             onDiscreteCleanDistressChange: { next in
                 session.performDiscrete(key: "darkroom.distress") { $0.distress = next }
+            },
+            onDiscreteDateBackChange: { next in
+                session.performDiscrete(key: "darkroom.dateBack") { $0.dateBack = next }
             },
             onSwitchPresentation: { wantsEdge in
                 if session.setFilmEdgePresentation(wantsEdge) { adjustCrop(true) }

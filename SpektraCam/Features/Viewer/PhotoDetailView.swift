@@ -350,7 +350,8 @@ struct PhotoDetailView: View {
                     rawTemperature = imported.rawTemperature
                     let session = EditorSession(
                         photo: imported, recipe: recipe, luts: library.luts,
-                        resources: library.images.resources, sourceFilename: photo.filename)
+                        resources: library.images.resources, sourceFilename: photo.filename,
+                        captureDate: photo.date, metadata: photo.metadata)
                     if let image, photo.hasEdits, recipe?.filmEdgeLayout == nil, recipe?.printLayout == nil,
                         recipe?.activeCleanPrintDistress == nil {
                         session.displayImage = image

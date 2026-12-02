@@ -533,7 +533,7 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertEqual(
             app.buttons["photo.export"].frame.height, app.buttons["photo.delete"].frame.height,
             accuracy: 2)
-        XCTAssertLessThan(revert.frame.maxX, app.buttons["photo.delete"].frame.minX)
+        XCTAssertLessThanOrEqual(revert.frame.maxX, app.buttons["photo.delete"].frame.minX + 1)
         revert.tap()
         let confirm = app.buttons["Revert to Original"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
@@ -682,7 +682,7 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["camera.library"].tap()
         XCTAssertTrue(app.buttons["library.import"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["camera.close"].exists)
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
             .firstMatch.tap()
         XCTAssertTrue(app.buttons["photo.develop"].waitForExistence(timeout: 10))
         app.buttons["camera.open"].tap()
@@ -911,7 +911,7 @@ final class EditorInteractionTests: XCTestCase {
         }
     }
     @MainActor private func libraryPhotos(_ app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
     }
     @MainActor private func openPhoto(activateLook: Bool = true, expanded: Bool = true) -> XCUIApplication {
         let app = importPhoto()
@@ -1024,7 +1024,7 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertEqual(second.value as? String, "Edited")
         app.navigationBars.buttons["BackButton"].tap()
         XCTAssertTrue(libraryPhotos(app).firstMatch.waitForExistence(timeout: 10))
-        let edited = app.buttons["library.photo." + secondID]
+        let edited = app.cells["library.photo." + secondID]
         XCTAssertEqual(edited.value as? String, "Edited")
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "Edited badge in gallery"

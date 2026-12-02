@@ -17,7 +17,7 @@ final class FormulaTests: XCTestCase {
         }
     }
     @MainActor private func cells(_ app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
     }
     @MainActor private func edited(_ app: XCUIApplication) -> Int {
         cells(app).allElementsBoundByIndex.filter { $0.value as? String == "Edited" }.count

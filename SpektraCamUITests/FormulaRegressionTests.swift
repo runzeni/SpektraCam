@@ -14,7 +14,7 @@ final class FormulaRegressionTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "io.github.runzeni.spektracam")
         app.launchArguments = ["--ui-test-library", "--reset-test-library", "--ui-test-import", source.path]
         app.launch()
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 20))
         cell.tap()
         app.buttons["photo.develop"].tap()
@@ -84,7 +84,7 @@ final class FormulaRegressionTests: XCTestCase {
         add(attachment)
         let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(result["result"] as? String, "PASS", result["error"] as? String ?? "")
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
         cell.tap()
         let develop = app.buttons["photo.develop"]

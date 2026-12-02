@@ -50,7 +50,7 @@ final class AccentTests: XCTestCase {
             app.buttons["Done"].tap()
             capture(app, name + "-library")
             guard photo != nil else { continue }
-            let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+            let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
             XCTAssertTrue(cell.waitForExistence(timeout: 30))
             app.buttons["library.select"].tap()
             cell.tap()

@@ -93,7 +93,9 @@ import OSLog
             resources: resources, sourceType: photo.sourceType,
             description: photo.sourceDescription, sourceFilename: sourceFilename
         )
-        let original = EditorDefaults.originalRecipe(temperature: nil)
+        let original = EditorDefaults.originalRecipe(
+            temperature: nil,
+            hasExposureCalibration: photo.sourceDescription?.hasExposureCalibration ?? true)
         uneditedRecipe = original
         var initial = restored ?? original
         if let rawTemp = photo.rawTemperature, let savedTemp = initial.temperature,

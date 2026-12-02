@@ -100,6 +100,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         var mode = LookMode.spektrafilm
         var first = LUTSlot()
         var second = LUTSlot(mix: 0)
+        var effectsStockID: String? = nil
         var identifiers: Set<String> { Set([first.id, second.id].compactMap { $0 }) }
         var activeSlots: [LUTSlot] {
             guard enabled, mode == .lut else { return [] }
@@ -107,13 +108,15 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         }
         var activeIdentifiers: Set<String> { Set(activeSlots.compactMap(\.id)) }
         init() {}
-        enum CodingKeys: String, CodingKey { case enabled, mode, first, second }
+        enum CodingKeys: String, CodingKey { case enabled, mode, first, second, effectsStockID }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
             mode = try values.decodeIfPresent(LookMode.self, forKey: .mode) ?? .spektrafilm
             first = try values.decodeIfPresent(LUTSlot.self, forKey: .first) ?? LUTSlot()
             second = try values.decodeIfPresent(LUTSlot.self, forKey: .second) ?? LUTSlot(mix: 0)
+            let rawEffects = try values.decodeIfPresent(String.self, forKey: .effectsStockID)
+            effectsStockID = (rawEffects == "kodak_portra_400") ? nil : rawEffects
         }
     }
     var look = Look()
@@ -177,11 +180,14 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         choices = try values.decodeIfPresent([String: String].self, forKey: .choices) ?? [:]
     }
 
+    var lutEffectsStockID: String {
+        look.effectsStockID ?? "kodak_portra_400"
+    }
     func number(_ path: String) -> Double {
         numbers[path] ?? defaultNumber(path)
     }
     func defaultNumber(_ path: String) -> Double {
-        StockDefaults.numbers[look.mode == .lut ? "kodak_portra_400" : filmID]?[path]
+        StockDefaults.numbers[look.mode == .lut ? lutEffectsStockID : filmID]?[path]
             ?? ParameterDefinition.byPath[path]?.defaultNumber ?? 0
     }
     func flag(_ path: String) -> Bool {
@@ -191,12 +197,23 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         choices[path] ?? ParameterDefinition.byPath[path]?.defaultChoice ?? ""
     }
     mutating func removeDefaultOverrides() {
+        if look.effectsStockID == "kodak_portra_400" { look.effectsStockID = nil }
         numbers = numbers.filter { defaultNumber($0.key) != $0.value }
         flags = flags.filter { ParameterDefinition.byPath[$0.key]?.defaultFlag != $0.value }
         choices = choices.filter { ParameterDefinition.byPath[$0.key]?.defaultChoice != $0.value }
         if filmEdgeLayout != nil || (distress?.hasCleanPrintEffects != true && distress?.scratchesInImage != true) {
             distress = nil
         }
+    }
+    /// Switch the reference film stock used for grain & halation when in 3D LUT mode.
+    mutating func selectLUTEffectsStock(_ stock: FilmStock) {
+        let resolved = stock.id == "kodak_portra_400" ? nil : stock.id
+        guard look.effectsStockID != resolved else { return }
+        let resetKeys = numbers.keys.filter {
+            $0.hasPrefix("film_render.grain.") || $0.hasPrefix("film_render.halation.")
+        }
+        for key in resetKeys { numbers.removeValue(forKey: key) }
+        look.effectsStockID = resolved
     }
     /// A new stock uses its natural route; a print choice is retained for later printing.
     mutating func selectFilm(_ stock: FilmStock) {

@@ -251,7 +251,7 @@ import UIKit
         let resourcesLoaded = await coldResources.isLoaded
         try require(!resourcesLoaded && dustImage.width > 0, "Cold Original + Clean Print dust unexpectedly loaded spectral/GPU resources")
         let encodedCleanDust = try LibraryPhoto.recipeData(cleanDust)
-        try require(RenderCacheRevision.filmSurface == "v23-distress-" && LibraryPhoto.containsSurfaceRender(encodedCleanDust),
+        try require(RenderCacheRevision.filmSurface == "v24-distress-" && LibraryPhoto.containsSurfaceRender(encodedCleanDust),
             "Clean Print distress missing filmSurface cache invalidation")
         checks.append(String(format: "cold Original+dust %.1fms without loading GPU/spectral resources; cache revision %@", dustMs, RenderCacheRevision.filmSurface))
 

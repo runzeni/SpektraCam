@@ -52,12 +52,21 @@ import UniformTypeIdentifiers
         let directory = FileManager.default.temporaryDirectory.appending(path: "Spektrafilm-Test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         for format in PhotoExporter.Format.allCases {
-            let url = try PhotoExporter.write(square, format: format, directory: directory)
+            let url = try PhotoExporter.write(
+                square, format: format, directory: directory,
+                sourceFilename: "CustomStem.dng", namingMode: .spektraCam)
+            precondition(url.lastPathComponent.hasPrefix("SC_"), "Expected SC_ naming prefix: \(url.lastPathComponent)")
+            let originalURL = try PhotoExporter.write(
+                square, format: format, directory: directory,
+                sourceFilename: "CustomStem.dng", namingMode: .original)
+            precondition(
+                originalURL.deletingPathExtension().lastPathComponent == "CustomStem",
+                "Expected original stem naming: \(originalURL.lastPathComponent)")
             let encoded = CGImageSourceCreateWithURL(url as CFURL, nil)!
             let decoded = CGImageSourceCreateImageAtIndex(encoded, 0, nil)!
             precondition(decoded.width == 2048 && decoded.height == 2048)
             precondition(decoded.colorSpace?.model == .rgb)
         }
-        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, JPEG/PNG round-trips")
+        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, SC_ & original naming, JPEG/PNG round-trips")
     }
 }

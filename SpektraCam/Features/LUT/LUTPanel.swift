@@ -18,16 +18,40 @@ struct LUTPanel: View {
                 slot(
                     .second, title: String(localized: "lut.lut_2", defaultValue: "LUT 2"),
                     value: session.recipe.look.second)
-                Text(
-                    String(
-                        localized: "lut.srgb_note",
-                        defaultValue: "Use LUTs made for sRGB photos.")
-                ).font(.caption).foregroundStyle(.secondary)
-                Text(
-                    String(
-                        localized: "lut.effects_note",
-                        defaultValue: "Effects use K·P400.")
-                ).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(String(localized: "lut.effects_preset", defaultValue: "Effects Preset"))
+                        .font(.caption.weight(.semibold))
+                    Menu {
+                        ForEach(FilmStock.films) { stock in
+                            Button {
+                                session.update(key: "look.effectsStock") {
+                                    $0.selectLUTEffectsStock(stock)
+                                }
+                            } label: {
+                                if stock.id == session.recipe.lutEffectsStockID {
+                                    Label(stock.name, systemImage: "checkmark")
+                                } else {
+                                    Text(stock.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(
+                                FilmStock.all.first { $0.id == session.recipe.lutEffectsStockID }?.name
+                                    ?? session.recipe.lutEffectsStockID
+                            )
+                            .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("lut.effectsPreset")
+                }
             }.padding()
         }
         .sheet(item: $picker) { slot in
@@ -265,8 +289,7 @@ struct LUTLibraryContent: View {
                     Text(
                         String(
                             localized: "lut.delete_message",
-                            defaultValue:
-                                "Delete keeps LUTs used by saved edits or Undo. Force Delete clears those LUT references, including Undo/Redo. Other adjustments and originals stay."
+                            defaultValue: "Delete keeps LUTs used by edits. Force Delete removes all references."
                         )
                     )
                 }

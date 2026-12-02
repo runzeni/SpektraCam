@@ -134,9 +134,7 @@ struct CameraButton: View {
             String(localized: "camera.camera", defaultValue: "Camera"),
             systemImage: "camera"
         ) {
-            #if canImport(UIKit)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
+            Haptics.impact(.light)
             openCamera?()
         }
         .buttonBorderShape(.circle)

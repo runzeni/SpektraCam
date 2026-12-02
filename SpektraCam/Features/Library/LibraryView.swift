@@ -272,8 +272,7 @@ struct LibraryView: View {
                                     String(
                                         localized:
                                             "library.revert_message",
-                                        defaultValue:
-                                            "This removes all edits from the selected app copies."))
+                                        defaultValue: "Removes edits from selected photos."))
                             }
                         } else {
                             Button {
@@ -340,20 +339,13 @@ struct LibraryView: View {
                         } message: {
                             let linkedCount = selection.filter { library.applePhotosIDs.contains($0) }.count
                             Text(
-                                linkedCount == selection.count
+                                linkedCount > 0
                                     ? String(
                                         localized: "library.delete_message",
-                                        defaultValue:
-                                            "This moves the app copies and their edits to Recently Deleted for 30 days. Your source photos in Apple Photos stay unchanged.")
-                                    : linkedCount == 0
-                                        ? String(
-                                            localized: "library.delete_app_only_message",
-                                            defaultValue:
-                                                "This moves the selected photos and their edits to Recently Deleted for 30 days before permanent removal from SpektraCam.")
-                                        : String(
-                                            localized: "library.delete_mixed_message",
-                                            defaultValue:
-                                                "This moves the selected photos and their edits to Recently Deleted for 30 days before permanent removal. Your Apple Photos originals stay unchanged.")
+                                        defaultValue: "Moves selected app copies to Recently Deleted for 30 days. Apple Photos originals stay.")
+                                    : String(
+                                        localized: "library.delete_app_only_message",
+                                        defaultValue: "Moves selected photos to Recently Deleted for 30 days.")
                             )
                         }
                     }
@@ -557,9 +549,13 @@ struct LibraryView: View {
                                                 String(localized: "common.delete", defaultValue: "Delete"),
                                                 systemImage: "trash", role: .destructive
                                             ) {
-                                                selecting = true
-                                                selection = [photo.id]
-                                                confirmDelete = true
+                                                let id = photo.id
+                                                working = true
+                                                Task {
+                                                    do { try await library.delete([id]) }
+                                                    catch { failure = error.localizedDescription }
+                                                    working = false
+                                                }
                                             }
                                         }
                                     }

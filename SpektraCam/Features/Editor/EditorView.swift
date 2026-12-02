@@ -555,7 +555,7 @@ struct EditorView: View {
                     Button {
                         if showOriginal { showOriginal = false }
                         session.performDiscrete(key: "tone.monochrome") { $0.tone.monochrome.toggle() }
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        Haptics.selection()
                         if panelExpanded { setExpanded(false) }
                     } label: {
                         Text(verbatim: "B&W")

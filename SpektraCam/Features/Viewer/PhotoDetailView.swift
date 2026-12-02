@@ -48,12 +48,10 @@ struct PhotoDetailView: View {
         library.applePhotosIDs.contains(selectedID)
             ? String(
                 localized: "photo.delete_message",
-                defaultValue:
-                    "This moves the app copy and its edits to Recently Deleted for 30 days. Your source photo in Apple Photos stays unchanged.")
+                defaultValue: "Moves the app copy to Recently Deleted for 30 days. Apple Photos original stays.")
             : String(
                 localized: "photo.delete_app_only_message",
-                defaultValue:
-                    "This moves the photo and its edits to Recently Deleted for 30 days before permanent removal from SpektraCam.")
+                defaultValue: "Moves the photo to Recently Deleted for 30 days.")
     }
     private var usesPortraitReference: Bool {
         layout == .stacked && !systemVerticalBar
@@ -582,32 +580,35 @@ private struct PhotoRevertMenu: View {
     @State private var confirmRevert = false
 
     var body: some View {
-        WorkspaceHistoryMenu(
-            title: String(localized: "common.revert", defaultValue: "Revert"),
-            identifier: "photo.revert",
-            placement: inSystemToolbar ? .systemBar : .floating,
-            sections: [[
-                WorkspaceHistoryItem(
-                    title: String(localized: "photo.revert_menu", defaultValue: "Revert to Original…"),
-                    systemImage: "arrow.uturn.backward",
-                    identifier: "photo.revert.menuAction",
-                    isDestructive: true
-                ) {
-                    confirmRevert = true
-                }
-            ]]
-        )
-        .disabled(!canRevert)
-        .confirmationDialog(
-            String(localized: "photo.revert_confirm", defaultValue: "Revert to original?"),
-            isPresented: $confirmRevert,
-            titleVisibility: .visible
-        ) {
-            Button(
-                String(localized: "library.revert_to_original", defaultValue: "Revert to Original"),
-                role: .destructive,
-                action: action
-            )
+        revertButton
+            .accessibilityLabel(String(localized: "common.revert", defaultValue: "Revert"))
+            .accessibilityIdentifier("photo.revert")
+            .disabled(!canRevert)
+            .confirmationDialog(
+                String(localized: "photo.revert_confirm", defaultValue: "Revert to original?"),
+                isPresented: $confirmRevert,
+                titleVisibility: .visible
+            ) {
+                Button(
+                    String(localized: "library.revert_to_original", defaultValue: "Revert to Original"),
+                    role: .destructive,
+                    action: action
+                )
+            }
+    }
+
+    @ViewBuilder private var revertButton: some View {
+        let base = Button {
+            confirmRevert = true
+        } label: {
+            Label(
+                String(localized: "common.revert", defaultValue: "Revert"),
+                systemImage: "arrow.uturn.backward")
+        }
+        if inSystemToolbar {
+            base
+        } else {
+            base.photoActionStyle()
         }
     }
 }

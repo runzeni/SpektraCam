@@ -247,9 +247,7 @@ struct SaveFormulaSheet: View {
                     Formula(
                         name: name, note: note, parts: chosen, from: recipe, luts: references,
                         neutralTemperature: neutralTemperature))
-                #if canImport(UIKit)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                #endif
+                Haptics.notification(.success)
                 dismiss()
             } catch { failure = error.localizedDescription }
             saving = false
@@ -474,7 +472,7 @@ struct FormulaLibraryView: View {
                     Text(
                         String(
                             localized: "formula.delete_message",
-                            defaultValue: "Photos already developed with them keep their edits."))
+                            defaultValue: "Existing photo edits stay unchanged."))
                 }
             }
         }

@@ -106,8 +106,8 @@ nonisolated struct DeletedPhoto: Identifiable, Equatable, Sendable {
 /// Raise `standard` when tone/color/film/LUT/paper rendering changes for the same `EditRecipe`,
 /// or `filmSurface` when `FilmEdgeLayout`, `FilmEdgeDistress`, or `FilmEdgeRenderer` changes.
 nonisolated enum RenderCacheRevision {
-    static let standard = "v12-"
-    static let filmSurface = "v23-distress-"
+    static let standard = "v13-"
+    static let filmSurface = "v24-distress-"
 }
 
 /// Send value snapshots to views and file workers, not live database records.

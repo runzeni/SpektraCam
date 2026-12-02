@@ -103,13 +103,11 @@ import UIKit
             }
             activeID = nil
             cancelled = Task.isCancelled
-            #if canImport(UIKit)
             if save, !Task.isCancelled, failureCount == 0,
                outcomes.values.contains(where: { if case .saved = $0 { return true }; return false })
             {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                Haptics.notification(.success)
             }
-            #endif
             await library.images.endExport()
             library.luts.release(owner)
             running = false

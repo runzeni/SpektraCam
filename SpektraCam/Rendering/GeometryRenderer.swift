@@ -8,12 +8,20 @@ enum GeometryRenderer {
         .cacheIntermediates: false,
         .workingColorSpace: NSNull(),
     ])
+    nonisolated private static let linearColorSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+    nonisolated private static let linearContext = CIContext(options: [
+        .cacheIntermediates: false,
+        .workingColorSpace: linearColorSpace,
+        .workingFormat: CIFormat.RGBAf,
+    ])
 
     nonisolated static func render(_ source: CGImage, geometry: ImageGeometry) -> CGImage? {
         if geometry.isIdentity { return source }
         let image = transformed(CIImage(cgImage: source), geometry: geometry)
         let colorSpace = source.colorSpace?.model == .rgb ? source.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
-        return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: colorSpace)
+        let activeContext = geometry.straightenDegrees == 0 ? context : linearContext
+        let format: CIFormat = source.bitsPerComponent > 8 ? .RGBAf : .RGBA8
+        return activeContext.createCGImage(image, from: image.extent, format: format, colorSpace: colorSpace)
     }
 
     /// The same geometry in the linear input path; no intermediate 8-bit bitmap.
@@ -49,7 +57,10 @@ enum GeometryRenderer {
                 tx: x - c * x + s * y + framing.x * image.extent.width,
                 ty: y - s * x - c * y - framing.y * image.extent.height)
             let bounds = image.extent
-            image = normalize(image.transformed(by: transform).cropped(to: bounds))
+            image = normalize(
+                image.clampedToExtent()
+                    .transformed(by: transform, highQualityDownsample: true)
+                    .cropped(to: bounds))
         }
         return image
     }

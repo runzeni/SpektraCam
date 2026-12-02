@@ -87,6 +87,8 @@ for files, arguments in checks.values():
  if 'PhotoRenderer' in files:
   for dependency in ['PrintCompositor', 'FilmEdgeRenderer']:
    if dependency not in files: files.append(dependency)
+ if any(f in files for f in ['BatchExportModel', 'PhotoThumbnail', 'ParameterControl', 'FormulaViews', 'CameraModel']) and 'Haptics' not in files:
+  files.append('Haptics')
 parser=argparse.ArgumentParser();parser.add_argument('checks',nargs='*',choices=list(checks));parser.add_argument('--debug-benchmarks', action='store_true');parser.add_argument('--optimized', action='store_true', help='Compile every check with -O (preconditions stay active).');parser.add_argument('--fixtures-dir', help='Path to reference Fixtures directory (overrides SPEKTRACAM_FIXTURES).');parser.add_argument('--input', nargs='+', default=[]);parser.add_argument('--simulator', action='store_true');args=parser.parse_args()
 def resolve_fixtures_dir():
  for candidate in [args.fixtures_dir, env.get('SPEKTRACAM_FIXTURES'), str(root/'Reference/Fixtures'), str(root.parents[1]/'_Workspace/SpektraCam_Local/Fixtures'), '/Users/runzeni/dev/_Workspace/SpektraCam_Local/Fixtures']:

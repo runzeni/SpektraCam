@@ -328,9 +328,12 @@ actor PhotoRenderer {
         plan: RenderMemoryBudget.Plan? = nil
     ) async throws -> (CGImage, CGImage?, CGImage?) {
         let cache = state
+        let physicalFilm = recipe.lutEffectsStockID
         var physical = EditRecipe()
         // The carrier uses film optics, but its RAW controls share the LUT source reference.
         physical.look.mode = .lut
+        physical.filmID = physicalFilm
+        physical.look.effectsStockID = recipe.look.effectsStockID
         let prefixes = [
             "film_render.grain.", "film_render.halation.", "camera.diffusion_filter.",
             "enlarger.diffusion_filter.",
@@ -1581,7 +1584,7 @@ actor PhotoRenderer {
     private static func resize(_ image: CGImage, maximum: Int?) throws -> CGImage {
         guard let maximum, max(image.width, image.height) > maximum else { return image }
         let scale = Double(maximum) / Double(max(image.width, image.height))
-        let output = CIImage(cgImage: image).applyingFilter(
+        let output = CIImage(cgImage: image).clampedToExtent().applyingFilter(
             "CILanczosScaleTransform",
             parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
         let rect = CGRect(

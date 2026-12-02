@@ -69,6 +69,7 @@ import UIKit
     private(set) var held = false
     private(set) var flashAvailable = false
     static let rememberFlashKey = "camera.rememberFlash"
+    static let gridKey = "camera.showGrid"
     private static let flashKey = "camera.flashOn"
     var flashOn = false {
         didSet {
@@ -147,7 +148,7 @@ import UIKit
     }
     func toggleHold() async {
         guard !closed, wantsActive, !busy, state == .ready || held else { return }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        Haptics.impact(.soft)
         held.toggle()
         if !held {
             writeFailure = nil
@@ -277,7 +278,7 @@ import UIKit
         busy = true
         writeFailure = nil
         transientFailure = nil
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.impact(.medium)
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
                 let demoToken = thumbnailCoordinator.issueToken(
@@ -328,7 +329,7 @@ import UIKit
             writeFailure = nil
             transientFailure = nil
             if readinessBridge == nil { outputReady = ready } else { syncOutputReady() }
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            Haptics.impact(.rigid)
             busy = false
         } catch CameraFailure.notReady {
             thumbnailCoordinator.didFailWrite(for: token)
@@ -482,7 +483,7 @@ import UIKit
     func selectLens(_ lens: CameraLens, macro: Bool = false) async {
         guard !busy, state == .ready else { return }
         if lens.id != selectedLens?.id || macro != self.macro {
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         }
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
@@ -526,7 +527,7 @@ import UIKit
         do {
             try await service.focus(at: point)
             transientFailure = nil
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         } catch CameraFailure.notReady {
         } catch { transientFailure = error.localizedDescription }
     }

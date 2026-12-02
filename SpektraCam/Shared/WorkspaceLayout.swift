@@ -14,9 +14,9 @@ nonisolated enum WorkspaceLayout: Equatable, Sendable {
         self = size.width > size.height && size.width >= 560 ? .sideBySide : .stacked
     }
 
-    /// Width of the controls column: wide enough for a slider row, never more than the photo.
+    /// Width of the controls column: compact to preserve horizontal photo space on Duo and iPad.
     static func panelWidth(in width: CGFloat) -> CGFloat {
-        min(420, max(300, width * 0.38))
+        min(320, max(272, (width * 0.28).rounded()))
     }
 }
 

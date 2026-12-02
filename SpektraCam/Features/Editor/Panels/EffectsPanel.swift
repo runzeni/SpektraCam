@@ -13,7 +13,6 @@ struct EffectsPanel: View {
     }
     let session: EditorSession
     var section: Section = .grain
-    @State private var confirmStockGrain = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch section {
@@ -30,21 +29,11 @@ struct EffectsPanel: View {
                 .accessibilityIdentifier("grain.monochrome")
                 Button(
                     String(localized: "effects.use_stock_grain", defaultValue: "Use Stock Grain"),
-                    systemImage: "arrow.counterclockwise"
-                ) { confirmStockGrain = true }
+                    systemImage: "arrow.counterclockwise",
+                    action: session.resetGrain
+                )
                 .capsuleActionButton()
                 .accessibilityIdentifier("grain.stockDefaults")
-                .confirmationDialog(
-                    String(
-                        localized: "effects.use_stock_grain_confirm",
-                        defaultValue: "Use stock grain settings?"), isPresented: $confirmStockGrain,
-                    titleVisibility: .visible
-                ) {
-                    Button(
-                        String(
-                            localized: "effects.use_stock_grain", defaultValue: "Use Stock Grain"),
-                        action: session.resetGrain)
-                }
                 EffectDetails(
                     prefix: "film_render.grain", prominent: ["particle_area_um2", "blur"],
                     session: session)

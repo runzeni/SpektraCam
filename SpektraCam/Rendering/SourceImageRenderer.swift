@@ -89,11 +89,11 @@ nonisolated enum SourceImageRenderer {
         var context: CIContext {
             RenderPrecision.resolved.usesHalfFloat ? context16 : context32
         }
-        private var filters: [Intent: (CIRAWFilter, Float, Float, Float)] = [:]
+        private var filters: [Intent: (CIRAWFilter, Float, Float, Float, Float)] = [:]
         private var maximum: Int?
         func raw(
             _ data: Data, type: String?, intent: Intent, maximum: Int
-        ) throws -> (CIRAWFilter, Float, Float, Float) {
+        ) throws -> (CIRAWFilter, Float, Float, Float, Float) {
             if self.maximum != maximum { filters.removeAll(); self.maximum = maximum }
             if let cached = filters[intent] { return cached }
             let result = try SourceImageRenderer.raw(data, type: type, intent: intent, maximum: maximum)
@@ -104,13 +104,14 @@ nonisolated enum SourceImageRenderer {
 
     private static func raw(
         _ data: Data, type: String?, intent: Intent, maximum: Int
-    ) throws -> (CIRAWFilter, Float, Float, Float) {
+    ) throws -> (CIRAWFilter, Float, Float, Float, Float) {
         guard let raw = CIRAWFilter(imageData: data, identifierHint: type),
             raw.nativeSize.width > 0, raw.nativeSize.height > 0
         else { throw Failure.raw }
         raw.scaleFactor = Float(
             min(1, Double(maximum) / max(raw.nativeSize.width, raw.nativeSize.height)))
         let nativeBaseline = raw.baselineExposure
+        let nativeLocalToneMap = raw.localToneMapAmount
         if intent == .sceneLinear {
             raw.baselineExposure = 0
             raw.shadowBias = 0
@@ -118,7 +119,7 @@ nonisolated enum SourceImageRenderer {
             raw.localToneMapAmount = 0
             raw.isGamutMappingEnabled = false
         }
-        return (raw, raw.neutralTemperature, raw.neutralTint, nativeBaseline)
+        return (raw, raw.neutralTemperature, raw.neutralTint, nativeBaseline, nativeLocalToneMap)
     }
 
     static func prepare(
@@ -153,18 +154,25 @@ nonisolated enum SourceImageRenderer {
         let description = known ?? data.flatMap { PhotoSource.describe($0, typeHint: sourceType) }
         if data != nil && description == nil { throw Failure.decode }
         if renderedSource == nil, let data, description?.isRAW == true {
-            let (raw, temperature, tint, baselineExposure) = try decoder?.raw(
+            let (raw, temperature, tint, baselineExposure, localToneMapAmount) = try decoder?.raw(
                 data, type: description?.type, intent: intent, maximum: maximum)
                 ?? Self.raw(data, type: description?.type, intent: intent, maximum: maximum)
             rawInput = true
             // The film model needs scene light. Photo LUTs expect a rendered sRGB photograph:
             // retain the decoder's per-file baseline and default look for that input contract.
-            // When auto-exposure is off (As Shot), preserve the DNG's linear baselineExposure tag;
-            // when auto-exposure is on, keep baselineExposure = 0 so saved recipes stay identical.
+            // When auto-exposure is off (As Shot), preserve the DNG's linear baselineExposure tag
+            // and embedded ProfileGainTableMap (localToneMapAmount, used by ProRAW & Project Indigo)
+            // so deliberately underexposed highlight-preserving DNGs decode at calibrated scene brightness;
+            // when auto-exposure is on, keep both at 0 so existing saved recipes remain identical.
             // RAW exposure belongs before the decoder's nonlinear development look.
             if intent == .sceneLinear {
-                let targetBaseline: Float = recipe.flag("camera.auto_exposure") ? 0 : baselineExposure
+                let autoExposure = recipe.flag("camera.auto_exposure")
+                let targetBaseline: Float = autoExposure ? 0 : baselineExposure
+                let targetLocalToneMap: Float = autoExposure ? 0 : localToneMapAmount
                 if raw.baselineExposure != targetBaseline { raw.baselineExposure = targetBaseline }
+                if raw.localToneMapAmount != targetLocalToneMap {
+                    raw.localToneMapAmount = targetLocalToneMap
+                }
             }
             let exposure = Float(recipe.source.exposureEV)
             let white = recipe.temperature.map(Float.init) ?? temperature

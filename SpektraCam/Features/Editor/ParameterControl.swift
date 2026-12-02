@@ -476,7 +476,7 @@ struct DefaultSlider: UIViewRepresentable {
             guard !interacting else { return }
             interacting = true
             defaultSide = side(of: parent.value)
-            feedback.prepare()
+            if Haptics.isEnabled { feedback.prepare() }
             parent.onEditingChanged(true)
         }
         @objc func ended() {
@@ -499,8 +499,8 @@ struct DefaultSlider: UIViewRepresentable {
                 * (parent.bounds.upperBound - parent.bounds.lowerBound)
             let newSide = side(of: raw)
             if newSide != 0 && defaultSide != 0 && newSide != defaultSide {
-                feedback.selectionChanged()
-                feedback.prepare()
+                Haptics.selection()
+                if Haptics.isEnabled { feedback.prepare() }
             }
             if newSide != 0 { defaultSide = newSide }
             parent.value = min(max(raw, parent.bounds.lowerBound), parent.bounds.upperBound)
@@ -663,7 +663,7 @@ private struct NumericEntry: View {
             text = next
         case .value(let next):
             set(next, snapToStep: false)
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         }
     }
     private func commit() {
@@ -740,7 +740,7 @@ private struct NumericEntry: View {
                                      : String(localized: "control.decrease", defaultValue: "Decrease"),
                systemImage: systemImage) {
             set(logic.nudged(text: text, workingValue: workingValue, direction: direction))
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         }
         .panelIconButton()
         .accessibilityIdentifier(systemImage == "plus" ? "numeric.plus" : "numeric.minus")

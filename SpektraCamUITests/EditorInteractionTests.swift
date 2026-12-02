@@ -495,9 +495,7 @@ final class EditorInteractionTests: XCTestCase {
         let language = app.descendants(matching: .any)["about.language"]
         XCTAssertTrue(language.waitForExistence(timeout: 5))
         XCTAssertLessThan(recentlyDeleted.frame.maxY, language.frame.minY)
-        XCTAssertTrue(
-            app.staticTexts["All editing features are free."].exists
-                || app.staticTexts["Free and open source. All editing features are free."].exists)
+        XCTAssertTrue(app.staticTexts["Free and open source."].exists)
         // Authors moved immediately above Legal; App Review requires Legal privacy/support/licenses.
         let licenses = app.descendants(matching: .any)["about.licenses"]
         for _ in 0..<6 where !licenses.isHittable { app.swipeUp() }
@@ -535,9 +533,6 @@ final class EditorInteractionTests: XCTestCase {
             accuracy: 2)
         XCTAssertLessThan(revert.frame.maxX, app.buttons["photo.delete"].frame.minX)
         revert.tap()
-        let revertAction = app.buttons["photo.revert.menuAction"]
-        XCTAssertTrue(revertAction.waitForExistence(timeout: 5))
-        revertAction.tap()
         let confirm = app.buttons["Revert to Original"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         if app.buttons["Cancel"].exists {
@@ -547,8 +542,6 @@ final class EditorInteractionTests: XCTestCase {
         }
         XCTAssertTrue(revert.isEnabled)
         revert.tap()
-        XCTAssertTrue(revertAction.waitForExistence(timeout: 5))
-        revertAction.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: revert)

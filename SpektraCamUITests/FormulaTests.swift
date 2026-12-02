@@ -155,7 +155,6 @@ final class FormulaTests: XCTestCase {
         cells(app).element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["photo.revert"].waitForExistence(timeout: 10))
         app.buttons["photo.revert"].tap()
-        app.buttons["photo.revert.menuAction"].tap()
         app.buttons["Revert to Original"].tap()
         expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: app.buttons["photo.revert"])
         waitForExpectations(timeout: 10)

@@ -68,6 +68,71 @@ typealias OriginalRAWExporter = OriginalFileExporter
 
 /// Full-resolution SDR geometry export. Film processing must supply its own renderer.
 nonisolated enum PhotoExporter {
+    static let formatStorageKey = "export.format"
+    static let qualityStorageKey = "export.quality"
+    static let namingStorageKey = "export.naming"
+    enum ExportNamingMode: String, CaseIterable, Identifiable, Sendable {
+        case spektraCam, original
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .spektraCam:
+                String(localized: "export.naming.spektracam", defaultValue: "SpektraCam (SC_Date)")
+            case .original:
+                String(localized: "export.naming.original", defaultValue: "Original filename")
+            }
+        }
+    }
+    private static let sequenceLock = NSLock()
+    private static let nextSequenceKey = "export.nextSequenceNumber"
+    static func defaultFormat() -> Format {
+        UserDefaults.standard.string(forKey: formatStorageKey).flatMap(Format.init(rawValue:)) ?? .jpeg
+    }
+    static func defaultQuality() -> Double {
+        guard let stored = UserDefaults.standard.object(forKey: qualityStorageKey) as? Double else {
+            return 1.0
+        }
+        return min(max(stored, 0.5), 1.0)
+    }
+    static func defaultNamingMode() -> ExportNamingMode {
+        UserDefaults.standard.string(forKey: namingStorageKey).flatMap(ExportNamingMode.init(rawValue:))
+            ?? .spektraCam
+    }
+    static func spektraCamFilename(
+        captureDate: Date? = nil, sourceData: Data? = nil, typeHint: String? = nil
+    ) -> String {
+        let resolvedDate = captureDate ?? exifCaptureDate(from: sourceData, typeHint: typeHint) ?? Date()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: resolvedDate)
+        let sequence = nextSequenceNumber()
+        return String(format: "SC_%@_%03d", stamp, sequence)
+    }
+    private static func nextSequenceNumber() -> Int {
+        sequenceLock.lock()
+        defer { sequenceLock.unlock() }
+        let current = UserDefaults.standard.integer(forKey: nextSequenceKey)
+        let assigned = current > 0 ? current : 1
+        let next = assigned >= 999 ? 1 : assigned + 1
+        UserDefaults.standard.set(next, forKey: nextSequenceKey)
+        return assigned
+    }
+    private static func exifCaptureDate(from data: Data?, typeHint: String?) -> Date? {
+        guard let data else { return nil }
+        let options = typeHint.map { [kCGImageSourceTypeIdentifierHint: $0] } as CFDictionary?
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        else { return nil }
+        let raw = (exif[kCGImagePropertyExifDateTimeOriginal] as? String)
+            ?? (exif[kCGImagePropertyExifDateTimeDigitized] as? String)
+        guard let raw else { return nil }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return parser.date(from: raw)
+    }
     enum Format: String, CaseIterable, Identifiable, Sendable {
         case jpeg = "JPEG", png = "PNG"
         var id: Self { self }
@@ -175,6 +240,7 @@ nonisolated enum PhotoExporter {
                 bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw Failure.render }
+        context.interpolationQuality = .high
         context.draw(upright, in: CGRect(x: 0, y: 0, width: upright.width, height: upright.height))
         guard let bitmap = context.makeImage(),
             let transformed = GeometryRenderer.render(bitmap, geometry: geometry),
@@ -185,9 +251,10 @@ nonisolated enum PhotoExporter {
         return result
     }
     static func write(
-        _ image: CGImage, format: Format, quality: Double = 0.95,
+        _ image: CGImage, format: Format, quality: Double = 1.0,
         directory: URL = FileManager.default.temporaryDirectory,
-        sourceData: Data? = nil, sourceType: String? = nil, sourceFilename: String? = nil
+        sourceData: Data? = nil, sourceType: String? = nil, sourceFilename: String? = nil,
+        namingMode: ExportNamingMode? = nil, captureDate: Date? = nil
     ) throws -> URL {
         let outputImage: CGImage
         if image.bitsPerComponent == 8 && image.colorSpace?.name == CGColorSpace.sRGB {
@@ -204,9 +271,19 @@ nonisolated enum PhotoExporter {
         let folder = directory.appending(path: "Spektrafilm-Exports", directoryHint: .isDirectory)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Keep the camera/source name; isolate exports in unique folders to avoid collisions.
-        let stem = sourceFilename.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
-        let url = folder.appendingPathComponent((stem?.isEmpty == false ? stem! : "Image") + "." + format.suffix)
+        let resolvedNaming = namingMode ?? defaultNamingMode()
+        let stem: String
+        switch resolvedNaming {
+        case .spektraCam:
+            stem = spektraCamFilename(
+                captureDate: captureDate, sourceData: sourceData, typeHint: sourceType)
+        case .original:
+            let originalStem = sourceFilename.map {
+                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent
+            }
+            stem = originalStem?.isEmpty == false ? originalStem! : "Image"
+        }
+        let url = folder.appendingPathComponent(stem + "." + format.suffix)
         guard
             let destination = CGImageDestinationCreateWithURL(
                 url as CFURL, format.type.identifier as CFString, 1, nil)

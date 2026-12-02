@@ -131,6 +131,7 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
     var landscape = false
     /// Shown inside the frame while there is no live view: starting, on hold, unavailable.
     @ViewBuilder var status: Status
+    @AppStorage(CameraModel.gridKey) private var showGrid = true
     @State private var focusPoint: CGPoint?
     @State private var focusRevision = UUID()
     private var showsDemoScene: Bool {
@@ -159,7 +160,7 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
         }
         .aspectRatio(landscape ? 4.0 / 3 : 3.0 / 4, contentMode: .fit)
         .overlay {
-            if model.source != nil || showsDemoScene {
+            if showGrid && (model.source != nil || showsDemoScene) {
                 GeometryReader { proxy in
                     Path { path in
                         for fraction in [1.0 / 3, 2.0 / 3] {

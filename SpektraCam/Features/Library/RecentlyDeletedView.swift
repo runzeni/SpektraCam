@@ -73,8 +73,7 @@ struct RecentlyDeletedView: View {
             Text(
                 String(
                     localized: "recently_deleted.purge_message",
-                    defaultValue:
-                        "This permanently deletes the app copy and its edits from SpektraCam and cannot be undone. Originals in Apple Photos or Files are not affected."))
+                    defaultValue: "Deletes app copies permanently. Originals in Photos or Files stay."))
         }
         .failureAlert(
             String(localized: "recently_deleted.title", defaultValue: "Recently Deleted"),

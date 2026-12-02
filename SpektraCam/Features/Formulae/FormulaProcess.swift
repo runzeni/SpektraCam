@@ -323,6 +323,12 @@ import Foundation
                     id: "distress", label: String(localized: "darkroom.distress", defaultValue: "Distress"),
                     value: value))
         }
+        if let dateBack = recipe.activeDateBack {
+            rows.append(
+                Row(
+                    id: "date", label: String(localized: "darkroom.date", defaultValue: "Date"),
+                    value: dateBack.resolvedStyle.title + " · " + dateBack.content.title))
+        }
         return rows
     }
 }

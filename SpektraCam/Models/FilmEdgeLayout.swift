@@ -2162,4 +2162,91 @@ extension EditRecipe {
             : CGSize(width: imageSize.height, height: imageSize.width)
         crop = filmEdgeLayout.constrainedCrop(crop, imageSize: upright)
     }
+    /// Pixel rectangle of the photograph inside a rendered presentation sheet (`canvasSize`),
+    /// excluding Clean Print paper borders, easel blades, and Film Edge rebates/sprockets/holders.
+    nonisolated func presentationImageRect(in canvasSize: CGSize, sourceSize: CGSize) -> CGRect {
+        let canvas = CGRect(origin: .zero, size: canvasSize)
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return canvas }
+        let baseSize = (sourceSize.width > 0 && sourceSize.height > 0) ? sourceSize : canvasSize
+        let upright = geometry.quarterTurns % 2 == 0 ? baseSize
+            : CGSize(width: baseSize.height, height: baseSize.width)
+        let constrained = filmEdgeLayout?.constrainedCrop(crop, imageSize: upright) ?? crop
+        let cropPixels = constrained.pixelRect(in: upright).integral.size
+        let photographSize: CGSize
+        let innerUnitRect: CGRect
+        if let edgeLayout = renderedFilmEdgeLayout {
+            let positive = FilmStock.films.first { $0.id == filmID }?.isPositive == true
+            let materialFilmID = resolvedFilmEdgeType == .reversalScan
+                ? (positive ? filmID : "fujifilm_provia_100f")
+                : (positive ? "fujifilm_c200" : filmID)
+            if let geo = FilmEdgeGeometry(
+                imageSize: cropPixels, layout: edgeLayout, longEdge: 10_000,
+                perforation: edgeLayout.resolvedPerforation(filmID: materialFilmID),
+                easel: printLayout ?? PrintLayout())
+            {
+                let gw = CGFloat(max(geo.width, 1)), gh = CGFloat(max(geo.height, 1))
+                photographSize = CGSize(width: gw, height: gh)
+                let insetPx = min(
+                    min(geo.gate.width, geo.gate.height) * 0.06,
+                    ceil((geo.distress.gateSoftness + geo.distress.gateWear + 0.15)
+                        / max(geo.millimetersPerPixel, 1e-6)))
+                let gateInner = geo.gate.insetBy(dx: insetPx, dy: insetPx)
+                    .intersection(CGRect(origin: .zero, size: photographSize))
+                if !gateInner.isNull, gateInner.width >= 1, gateInner.height >= 1 {
+                    innerUnitRect = CGRect(
+                        x: gateInner.minX / gw, y: gateInner.minY / gh,
+                        width: gateInner.width / gw, height: gateInner.height / gh)
+                } else {
+                    innerUnitRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+                }
+            } else {
+                photographSize = CGSize(width: max(1, cropPixels.width), height: max(1, cropPixels.height))
+                innerUnitRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            }
+        } else {
+            photographSize = CGSize(width: max(1, cropPixels.width), height: max(1, cropPixels.height))
+            innerUnitRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let result: CGRect
+        if let sheetLayout = printedLayout,
+            let printGeo = PrintGeometry(
+                imageSize: photographSize, layout: sheetLayout,
+                longEdge: max(canvasSize.width, canvasSize.height),
+                content: printContent(canvas: photographSize))
+        {
+            let sx = canvasSize.width / max(printGeo.paperSize.width, 1)
+            let sy = canvasSize.height / max(printGeo.paperSize.height, 1)
+            let placed = CGRect(
+                x: printGeo.imageRect.minX * sx, y: printGeo.imageRect.minY * sy,
+                width: printGeo.imageRect.width * sx, height: printGeo.imageRect.height * sy)
+            var innerInSheet = CGRect(
+                x: placed.minX + innerUnitRect.minX * placed.width,
+                y: placed.minY + innerUnitRect.minY * placed.height,
+                width: innerUnitRect.width * placed.width,
+                height: innerUnitRect.height * placed.height)
+            if case .enlarger(let frame) = printContent(canvas: photographSize) {
+                let opening = CGRect(
+                    x: placed.minX + frame.minX * placed.width,
+                    y: placed.minY + frame.minY * placed.height,
+                    width: frame.width * placed.width,
+                    height: frame.height * placed.height
+                ).insetBy(dx: 2, dy: 2)
+                innerInSheet = innerInSheet.intersection(opening)
+            } else if printGeo.bladeBlur > 0 {
+                let blurInset = min(
+                    min(innerInSheet.width, innerInSheet.height) * 0.06,
+                    ceil(printGeo.bladeBlur * max(sx, sy)))
+                innerInSheet = innerInSheet.insetBy(dx: blurInset, dy: blurInset)
+            }
+            result = innerInSheet.intersection(canvas)
+        } else {
+            result = CGRect(
+                x: innerUnitRect.minX * canvasSize.width,
+                y: innerUnitRect.minY * canvasSize.height,
+                width: innerUnitRect.width * canvasSize.width,
+                height: innerUnitRect.height * canvasSize.height
+            ).intersection(canvas)
+        }
+        return (!result.isNull && result.width >= 1 && result.height >= 1) ? result : canvas
+    }
 }

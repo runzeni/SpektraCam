@@ -44,7 +44,7 @@ final class FormulaSharingTests: XCTestCase {
         return (formula.path, lut.path)
     }
     @MainActor private func openFirstPhotoInformation(_ app: XCUIApplication) {
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 30))
         cell.tap()
         XCTAssertTrue(app.buttons["photo.develop"].waitForExistence(timeout: 10))

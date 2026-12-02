@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-import hashlib,json,os,pathlib,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('MPLBACKEND','Agg')
+import os,hashlib,json,os,pathlib,sys
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES));sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('MPLBACKEND','Agg')
 import colour,numpy as np
 from spektrafilm.utils.gamut_compression import _get_output_c_max_table,OutputGamutCompressSpec,compress_rgb
 rng=np.random.default_rng(20261031);cases=[];binary=bytearray()
@@ -13,6 +16,6 @@ for space in ['sRGB','Display P3','ProPhoto RGB']:
  inverse=colour.XYZ_to_RGB(np.eye(3),colourspace=space,illuminant=cs.whitepoint,apply_cctf_encoding=False)
  payload=np.asarray(table,dtype='<f8').tobytes();offset=len(binary);binary+=payload
  cases.append(dict(space=space,white=white.tolist(),lAxis=l.tolist(),hAxis=h.tolist(),byteOffset=offset,byteLength=len(payload),matrixToXYZ=forward.tolist(),matrixFromXYZ=inverse.tolist(),input=inputs.tolist(),expected=output.tolist()))
-out=ROOT/'Reference/Fixtures';(out/'gamut-boundaries.f64').write_bytes(binary)
+out=FIXTURES;(out/'gamut-boundaries.f64').write_bytes(binary)
 (out/'gamut-stages.json').write_text(json.dumps(dict(tablesSHA256=hashlib.sha256(binary).hexdigest(),cases=cases),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported gamut fixtures:',len(cases),'spaces;',len(binary),'boundary bytes')

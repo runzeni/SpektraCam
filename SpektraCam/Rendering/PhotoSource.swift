@@ -50,10 +50,12 @@ nonisolated enum PhotoSource {
         let height: Int
         let temperature: Double?
         let bitDepth: Int
+        let hasExposureCalibration: Bool
 
         init(
             type: String, isRAW: Bool, width: Int, height: Int,
-            temperature: Double?, bitDepth: Int? = nil
+            temperature: Double?, bitDepth: Int? = nil,
+            hasExposureCalibration: Bool = true
         ) {
             self.type = type
             self.isRAW = isRAW
@@ -61,6 +63,7 @@ nonisolated enum PhotoSource {
             self.height = height
             self.temperature = temperature
             self.bitDepth = bitDepth ?? (isRAW ? 16 : 8)
+            self.hasExposureCalibration = hasExposureCalibration
         }
 
         /// True for linear sensor RAWs and deep (>10-bit, e.g. 12/14/16-bit PNG or TIFF) sources.
@@ -124,9 +127,16 @@ nonisolated enum PhotoSource {
                 raw.neutralTemperature.isFinite, (1000...50000).contains(raw.neutralTemperature)
             else { return nil }
             let size = uprightSize(width: Int(raw.nativeSize.width), height: Int(raw.nativeSize.height), orientation: raw.orientation)
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let dng = props?[kCGImagePropertyDNGDictionary] as? [CFString: Any]
+            let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            let calibrated = dng?[kCGImagePropertyDNGBaselineExposure] != nil
+                || exif?[kCGImagePropertyExifExposureTime] != nil
+                || exif?[kCGImagePropertyExifISOSpeedRatings] != nil
             return .init(
                 type: type, isRAW: true, width: Int(size.width),
-                height: Int(size.height), temperature: Double(raw.neutralTemperature), bitDepth: 16)
+                height: Int(size.height), temperature: Double(raw.neutralTemperature), bitDepth: 16,
+                hasExposureCalibration: calibrated)
         }
         guard CGImageSourceGetCount(source) > 0,
             let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -322,7 +332,9 @@ nonisolated enum PhotoSource {
                 kCGImagePropertyExifOffsetTimeOriginal, kCGImagePropertyExifOffsetTimeDigitized,
                 kCGImagePropertyExifSubsecTimeOriginal, kCGImagePropertyExifExposureTime,
                 kCGImagePropertyExifFNumber, kCGImagePropertyExifISOSpeedRatings,
-                kCGImagePropertyExifFocalLength, kCGImagePropertyExifLensModel,
+                kCGImagePropertyExifExposureBiasValue,
+                kCGImagePropertyExifFocalLength, kCGImagePropertyExifFocalLenIn35mmFilm,
+                kCGImagePropertyExifLensModel,
                 kCGImagePropertyExifLensMake,
             ]
             var capture = exif.filter { keys.contains($0.key) }

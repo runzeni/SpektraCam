@@ -73,21 +73,33 @@ checks['editor-benchmark'] = (checks['processed-export'][0], ['.'])
 checks['lut-grain'] = (checks['processed-export'][0], ['.'])
 checks['film-edge'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer', 'BatchPhotoExporter'])), ['.'])
 checks['darkroom-orientation'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer'])), ['.'])
-checks['darkroom'] = (list(dict.fromkeys(checks['export'][0] + checks['recipe'][0] + ['PrintCompositor'])), [])
+checks['darkroom'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer'])), ['.'])
 checks['precision'] = (checks['library'][0], ['.'])
-checks['camera'] = (list(dict.fromkeys(checks['library'][0] + ['PhotoMetadata','CameraLocation','CameraMeter','CameraPreview','CameraService','CameraModel'])), ['.'])
+checks['camera'] = (list(dict.fromkeys(checks['library'][0] + ['PhotoMetadata','CameraLocation','CameraMeter','CameraPreview','CameraService','CameraModel','BatchPhotoExporter','PhotoLibraryWriter','CameraEZProcessor'])), ['.'])
 for files, arguments in checks.values():
  if any(f.startswith('Metal') or f == 'ToneRenderer' for f in files) and 'MetalDispatch' not in files: files.append('MetalDispatch')
  if any(f in files for f in ['MetalFilmPipeline','SourceImageRenderer','ToneRenderer']) and 'PixelStore' not in files: files.append('PixelStore')
+ if 'FormulaLibrary' in files and 'BuiltInFormulae' not in files: files.append('BuiltInFormulae')
  if 'EditRecipe' in files:
-  for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink']:
+  for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink', 'PhotoMetadata', 'DateBackConfig']:
    if dependency not in files: files.append(dependency)
  if 'SourceImageRenderer' in files and 'GeometryRenderer' not in files: files.append('GeometryRenderer')
  if 'PhotoLibrary' in files and 'Log' not in files: files.append('Log')
  if 'PhotoRenderer' in files:
-  for dependency in ['PrintCompositor', 'FilmEdgeRenderer']:
+  for dependency in ['PrintCompositor', 'FilmEdgeRenderer', 'DateBackRenderer']:
    if dependency not in files: files.append(dependency)
-parser=argparse.ArgumentParser();parser.add_argument('checks',nargs='*',choices=list(checks));parser.add_argument('--debug-benchmarks', action='store_true');parser.add_argument('--optimized', action='store_true', help='Compile every check with -O (preconditions stay active).');parser.add_argument('--input', nargs='+', default=[]);parser.add_argument('--simulator', action='store_true');args=parser.parse_args()
+ if any(f in files for f in ['BatchExportModel', 'PhotoThumbnail', 'ParameterControl', 'FormulaViews', 'CameraModel']) and 'Haptics' not in files:
+  files.append('Haptics')
+parser=argparse.ArgumentParser();parser.add_argument('checks',nargs='*',choices=list(checks));parser.add_argument('--debug-benchmarks', action='store_true');parser.add_argument('--optimized', action='store_true', help='Compile every check with -O (preconditions stay active).');parser.add_argument('--fixtures-dir', help='Path to reference Fixtures directory (overrides SPEKTRACAM_FIXTURES).');parser.add_argument('--input', nargs='+', default=[]);parser.add_argument('--simulator', action='store_true');args=parser.parse_args()
+def resolve_fixtures_dir():
+ for candidate in [args.fixtures_dir, env.get('SPEKTRACAM_FIXTURES'), str(root/'Reference/Fixtures'), str(root.parents[1]/'_Workspace/SpektraCam_Local/Fixtures'), '/Users/runzeni/dev/_Workspace/SpektraCam_Local/Fixtures']:
+  if candidate and pathlib.Path(candidate).is_dir(): return pathlib.Path(candidate)
+ return pathlib.Path(args.fixtures_dir or env.get('SPEKTRACAM_FIXTURES') or (root.parents[1]/'_Workspace/SpektraCam_Local/Fixtures'))
+fixtures_dir=resolve_fixtures_dir()
+results_dir=pathlib.Path(env['SPEKTRACAM_RESULTS']) if env.get('SPEKTRACAM_RESULTS') else ((fixtures_dir.parent/'Upstream/results') if fixtures_dir.parent.exists() else (out/'results'))
+env['SPEKTRACAM_FIXTURES']=str(fixtures_dir)
+env['SPEKTRACAM_RESULTS']=str(results_dir)
+fixture_backed={'spatial','halation','diffusion','grain','spectral','coupler','upsampling','appearance','print-exposure','print-morph','metering','gamut','color-pipeline','color-benchmark','metal-color','spatial-pipeline','metal-film','metal-spatial','metal-diffusion','filtered-exposure','film-noise'}
 sdkName = 'iphonesimulator' if args.simulator else 'macosx'
 sdk=subprocess.check_output(['/usr/bin/xcrun','--sdk',sdkName,'--show-sdk-path'],env=env,text=True).strip()
 compiler=[str(xcode/'Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc'),'-sdk',sdk,'-module-cache-path',str(out/('SymbolModuleCache-Simulator' if args.simulator else 'SymbolModuleCache'))]
@@ -100,11 +112,18 @@ if args.simulator:
  if not booted: raise SystemExit('Boot a Simulator before using --simulator.')
  simulator = [simctl,'spawn',booted[0]]
  compiler += ['-target',platform.machine()+'-apple-ios17.0-simulator','-default-isolation','MainActor']
- for ui_dep in ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility']:
+ for ui_dep in ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility','Haptics']:
   if ui_dep not in checks['precision'][0]: checks['precision'][0].append(ui_dep)
   if ui_dep not in checks['camera'][0]: checks['camera'][0].append(ui_dep)
+def resolve_argument(arg):
+ if arg == 'Reference/Fixtures': return str(fixtures_dir)
+ if arg.startswith('Reference/Fixtures/'): return str(fixtures_dir / arg.removeprefix('Reference/Fixtures/'))
+ return str(root / arg)
 for name in args.checks or [key for key in checks if not key.startswith('metal-') and not key.endswith('-benchmark') and key not in ['raw-input','processed-export','stress-export','bypass','tone-response','camera']]:
+ if name in fixture_backed and not fixtures_dir.is_dir():
+  if args.checks: raise SystemExit(f'Fixtures directory not found: {fixtures_dir} (pass --fixtures-dir or set SPEKTRACAM_FIXTURES)')
+  print(f'SKIP: {name} (fixtures not found at {fixtures_dir})'); continue
  files,arguments=checks[name];binary=out/(name+'-checks'+('-simulator' if args.simulator else ''))
  subprocess.run(compiler+(['-O','-assert-config','Debug'] if args.optimized else ['-O'] if name.endswith('-benchmark') and not args.debug_benchmarks else [])+[str(sources[f]) for f in files]+[str(root/'Scripts'/(name+'-checks.swift')),'-o',str(binary)],env=env,check=True)
  env['SPEKTRAFILM_BENCHMARK_CONFIGURATION']='debug' if args.debug_benchmarks else 'optimized'
- subprocess.run((simulator or [])+[str(binary)]+[str(root/a) for a in arguments]+(args.input if name in ['raw-input','processed-export','stress-export','bypass','tone-response','library','lut','preview','sdr-pipeline','render-cache'] else []),env=env,check=True)
+ subprocess.run((simulator or [])+[str(binary)]+[resolve_argument(a) for a in arguments]+(args.input if name in ['raw-input','processed-export','stress-export','bypass','tone-response','library','lut','preview','sdr-pipeline','render-cache'] else []),env=env,check=True)

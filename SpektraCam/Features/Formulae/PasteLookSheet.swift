@@ -74,7 +74,11 @@ extension EditRecipe {
             return (String(localized: "photo.original", defaultValue: "Original"), fallback)
         }
         let names = recipe.lookNames(luts: luts)
-        return (names.film, names.print ?? fallback)
+        let baseSub = names.print ?? fallback
+        if let badge = recipe.appliedFormulaLabel {
+            return (names.film, "\(badge) · \(baseSub)")
+        }
+        return (names.film, baseSub)
     }
 }
 

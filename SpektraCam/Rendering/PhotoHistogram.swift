@@ -17,7 +17,21 @@ nonisolated struct PhotoHistogram: Sendable {
     static let empty = Self(
         brightness: Array(repeating: 0, count: 256), red: Array(repeating: 0, count: 256),
         green: Array(repeating: 0, count: 256), blue: Array(repeating: 0, count: 256))
-    static func make(_ image: CGImage) -> Self {
+    static func make(_ image: CGImage, roi: CGRect? = nil) -> Self {
+        let target: CGImage
+        if let roi {
+            let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            let clamped = roi.integral.intersection(full)
+            if !clamped.isNull && clamped.width >= 1 && clamped.height >= 1 && clamped != full,
+                let cropped = image.cropping(to: clamped)
+            {
+                target = cropped
+            } else {
+                target = image
+            }
+        } else {
+            target = image
+        }
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         var format = vImage_CGImageFormat(
             bitsPerComponent: 8, bitsPerPixel: 32,
@@ -29,7 +43,7 @@ nonisolated struct PhotoHistogram: Sendable {
         guard
             withExtendedLifetime(
                 space,
-                { vImageBuffer_InitWithCGImage(&buffer, &format, nil, image, vImage_Flags(kvImageNoFlags)) })
+                { vImageBuffer_InitWithCGImage(&buffer, &format, nil, target, vImage_Flags(kvImageNoFlags)) })
                 == kvImageNoError
         else { return .empty }
         defer { free(buffer.data) }
@@ -43,7 +57,7 @@ nonisolated struct PhotoHistogram: Sendable {
                     &buffer, $0.baseAddress!, vImage_Flags(kvImageNoFlags))
             }
         }
-        let w = image.width, h = image.height
+        let w = target.width, h = target.height
         var luma = Array(repeating: UInt8(0), count: w * h)
         var brightness = Array(repeating: UInt(0), count: 256)
         luma.withUnsafeMutableBytes { bytes in
@@ -66,5 +80,5 @@ nonisolated struct PhotoHistogram: Sendable {
 
 actor HistogramWorker {
     static let shared = HistogramWorker()
-    func make(_ image: CGImage) -> PhotoHistogram { PhotoHistogram.make(image) }
+    func make(_ image: CGImage, roi: CGRect? = nil) -> PhotoHistogram { PhotoHistogram.make(image, roi: roi) }
 }

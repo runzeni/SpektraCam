@@ -9,6 +9,8 @@ nonisolated struct BatchExportItem: Identifiable, Sendable {
     let recipe: EditRecipe?
     var width = 0
     var height = 0
+    var date: Date? = nil
+    var metadata: PhotoMetadata? = nil
 }
 
 /// One item owns all full-size buffers. Only encoded file URLs leave this worker.
@@ -78,7 +80,8 @@ actor BatchPhotoExporter {
             source: PhotoRenderer.placeholderSource, directory: directory, data: data,
             temperature: description.temperature, lutDirectory: luts, previewMaximum: 384,
             resources: resources, sourceType: description.type, description: description,
-            sourceFilename: item.name, cachesIntermediates: false)
+            sourceFilename: item.name, cachesIntermediates: false,
+            captureDate: item.date ?? item.metadata?.capturedAt, metadata: item.metadata)
         let cachedPlan = admittedPlans[item.id].flatMap { entry in
             entry.size == size && entry.recipe == recipe ? entry.plan : nil
         }

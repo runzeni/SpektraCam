@@ -5,7 +5,8 @@ private struct Fixture: Decodable {let input: [[Double]]}
     static func seconds(_ duration: Duration)->Double {let c=duration.components;return Double(c.seconds)+Double(c.attoseconds)/1e18}
     static func main() async throws {
         let root=URL(fileURLWithPath:CommandLine.arguments[1]),folder=root.appending(path:"SpektraCam/Resources/ModelData")
-        let fixture=try JSONDecoder().decode(Fixture.self,from:Data(contentsOf:root.appending(path:"Reference/Fixtures/color-pipeline.json")))
+        let fixtures=ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appending(path:"Reference/Fixtures")
+        let fixture=try JSONDecoder().decode(Fixture.self,from:Data(contentsOf:fixtures.appending(path:"color-pipeline.json")))
         let library=try ModelLibrary(directory:folder)
         var recipe=EditRecipe();recipe.flags["camera.auto_exposure"]=false
         let prepareStart=ContinuousClock.now,pipeline=try ColorPipeline(library:library,recipe:recipe)
@@ -33,7 +34,8 @@ private struct Fixture: Decodable {let input: [[Double]]}
           "prepare_seconds":prepare,"runtime_shader_compile_seconds":compile,"cpu_seconds":cpuSeconds,"metal_wall_median_seconds":median,
           "metal_wall_range_seconds":[sorted.first!,sorted.last!],"gpu_execution_seconds":gpu,"cpu_checksum":checksum]
         let data=try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys])
-        let destination=root.appending(path:"Reference/results/color-benchmark.json")
+        let results=ProcessInfo.processInfo.environment["SPEKTRACAM_RESULTS"].map(URL.init(fileURLWithPath:)) ?? URL(fileURLWithPath:"/private/tmp/spektrafilm-build/results")
+        let destination=results.appending(path:"color-benchmark.json")
         try FileManager.default.createDirectory(at:destination.deletingLastPathComponent(),withIntermediateDirectories:true)
         try data.write(to:destination)
         print(String(data:data,encoding:.utf8)!)

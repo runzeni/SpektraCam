@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """New end-to-end fixtures from current pinned code; upstream snapshots stay untouched."""
-import dataclasses,json,os,pathlib,re,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('MPLBACKEND','Agg');os.environ.setdefault('NUMBA_NUM_THREADS','4')
+import os,dataclasses,json,os,pathlib,re,sys
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES));sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('MPLBACKEND','Agg');os.environ.setdefault('NUMBA_NUM_THREADS','4')
 import numpy as np
 from spektrafilm.runtime.params_builder import init_params,digest_params
 from spektrafilm.runtime.process import simulate
 from spektrafilm.profiles.io import load_profile
-files=sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json'))
+files=sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json'))
 films=[load_profile(p.stem) for p in files if load_profile(p.stem).info.stage=='filming']
 prints=[p.stem for p in files if load_profile(p.stem).info.stage=='printing']
 rng=np.random.default_rng(20261031);image=rng.uniform(.005,1,(8,8,3));image[0,:6]=[[0,0,0],[.01]*3,[.184]*3,[1]*3,[1,0,0],[0,0,1]]
@@ -38,5 +41,5 @@ for paper in prints:
  add('fujifilm_pro_400h',paper,numbers={'camera.exposure_compensation_ev':-2,'enlarger.preflash_exposure':.015,'enlarger.preflash_y_filter_shift':5,'enlarger.preflash_m_filter_shift':-5},flags={'enlarger.print_exposure_compensation':False})
  add('kodak_vision3_500t',paper,numbers={'camera.exposure_compensation_ev':.5,'enlarger.y_filter_shift':-20,'enlarger.m_filter_shift':10},flags={'enlarger.normalize_print_exposure':False})
  add('kodak_portra_400',paper,numbers={'print_render.density_curves_morph.gamma_factor':1.2,'print_render.density_curves_morph.gamma_factor_blue':.9,'print_render.density_curves_morph.developer_exhaustion':.4},flags={'print_render.density_curves_morph.active':True,'camera.auto_exposure':True},choices={'camera.auto_exposure_method':'center_weighted'})
-(ROOT/'Reference/Fixtures/color-pipeline.json').write_text(json.dumps(dict(revision='3bb2c2d2801ff68b92019cf1dbcbb133d60832bc',width=8,height=8,input=image.reshape(-1,3).tolist(),cases=cases),allow_nan=False,separators=(',',':'))+'\n')
+(FIXTURES/'color-pipeline.json').write_text(json.dumps(dict(revision='3bb2c2d2801ff68b92019cf1dbcbb133d60832bc',width=8,height=8,input=image.reshape(-1,3).tolist(),cases=cases),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported',len(cases),'end-to-end color-only cases, linear sRGB input / encoded sRGB output')

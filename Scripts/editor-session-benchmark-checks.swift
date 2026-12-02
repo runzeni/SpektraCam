@@ -176,6 +176,51 @@ import UniformTypeIdentifiers
         precondition(result.1 == 1024 && result.2 > 0, "Export after preview cancellation lost the edge")
         darkroom.cancelRendering()
         print("PASS: native Darkroom preview, finishing undo/redo without Develop work, preview→export cancellation handoff. First 720 edge ms", edgeMS)
+
+        // Phase 1 regressions: As Shot metering default, NumericEntryLogic precision/sign,
+        // Before/After cropped original preview, and image-only histogram ROI over PrintCompositor.
+        precondition(EditorDefaults.originalRecipe(temperature: nil).meteringMode == .asShot)
+        let freshDefaultSession = EditorSession(photo: photo, resources: resources)
+        precondition(!freshDefaultSession.hasEdits && freshDefaultSession.recipe.meteringMode == .asShot,
+                     "Fresh EditorSession default metering did not preserve neutral untouched As Shot state")
+        freshDefaultSession.cancelRendering()
+
+        let fineLogic = NumericEntryLogic(minimum: -2, maximum: 2, step: 0.01, digits: 1)
+        precondition(abs(fineLogic.nudgeStep - 0.1) < 1e-9)
+        precondition(abs(fineLogic.nudged(text: "0.0", workingValue: 0, direction: 1) - 0.1) < 1e-9,
+                     "Sub-digit step trapped + button at 0.0")
+        let coarseLogic = NumericEntryLogic(minimum: -3, maximum: 3, step: 0.25, digits: 1)
+        precondition(abs(coarseLogic.nudgeStep - 0.25) < 1e-9)
+        if case .value(let neg) = coarseLogic.toggledSign(text: "1.2") {
+            precondition(abs(neg - (-1.2)) < 1e-9)
+        } else { preconditionFailure("Numeric sign toggle did not negate 1.2") }
+        if case .value(let pos) = coarseLogic.toggledSign(text: "-1.2") {
+            precondition(abs(pos - 1.2) < 1e-9)
+        } else { preconditionFailure("Numeric sign toggle did not restore -1.2") }
+
+        let beforeAfterSession = EditorSession(photo: photo, resources: resources)
+        beforeAfterSession.update(key: "crop") { $0.geometry.quarterTurns = 1 }
+        for _ in 0..<200 {
+            if beforeAfterSession.croppedOriginalImage.size.height > beforeAfterSession.croppedOriginalImage.size.width { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(beforeAfterSession.croppedOriginalImage.size.height > beforeAfterSession.croppedOriginalImage.size.width,
+                     "croppedOriginalImage did not track rotation crop")
+        beforeAfterSession.cancelRendering()
+
+        var printHistogramRecipe = EditRecipe()
+        var sheetLayout = PrintLayout(); sheetLayout.paper = .eightByTen; sheetLayout.margin = 0.1; sheetLayout.handSet = false
+        printHistogramRecipe.printLayout = sheetLayout
+        let compositedPrint = try PrintCompositor.render(context.makeImage()!, layout: sheetLayout, maximum: 400)
+        let fullPrintHist = PhotoHistogram.make(compositedPrint)
+        let printROI = printHistogramRecipe.presentationImageRect(
+            in: CGSize(width: compositedPrint.width, height: compositedPrint.height),
+            sourceSize: CGSize(width: 1024, height: 768))
+        let innerPrintHist = PhotoHistogram.make(compositedPrint, roi: printROI)
+        precondition(fullPrintHist.brightness[255] > 0 && innerPrintHist.brightness[255] == 0
+                     && innerPrintHist.brightness.reduce(0, +) > 0,
+                     "Image-only histogram ROI leaked white paper border pixels")
+        print("PASS: As-Shot default state, NumericEntryLogic precision/sign toggle, cropped original compare, and image-only print histogram")
     }
 
     /// Cross the strip-grading threshold with grain enabled, then return to the drag cache.

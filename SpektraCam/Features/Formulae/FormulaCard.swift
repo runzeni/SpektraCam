@@ -138,10 +138,17 @@ struct FormulaCardSheet: View {
     @State private var working = false
     @State private var file: URL?
     @State private var failure: String?
+    @State private var showAllPhotos = false
     /// The formula's code, made once; nil inside when the formula is too large for one.
     @State private var code: FormulaCode??
-    /// The newest photos, as candidates to show the look on.
-    private var candidates: [LibraryPhoto] { Array(library.photos.suffix(12).reversed()) }
+    /// The newest photos, as candidates to show the look on, plus the active pick if older.
+    private var candidates: [LibraryPhoto] {
+        let recent = Array(library.photos.suffix(12).reversed())
+        if let photoID, !recent.contains(where: { $0.id == photoID }), let chosen = library.photo(photoID) {
+            return [chosen] + recent
+        }
+        return recent
+    }
 
     var body: some View {
         let card = FormulaCard(
@@ -157,8 +164,16 @@ struct FormulaCardSheet: View {
                         .accessibilityIdentifier("formula.card")
                     if !candidates.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(String(localized: "formula.card.photo", defaultValue: "Photo"))
-                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            HStack {
+                                Text(String(localized: "formula.card.photo", defaultValue: "Photo"))
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                                Button(String(localized: "formula.card.all_photos", defaultValue: "All Photos…")) {
+                                    showAllPhotos = true
+                                }
+                                .font(.caption.weight(.medium))
+                                .accessibilityIdentifier("formula.card.allPhotos")
+                            }
                             ScrollView(.horizontal) {
                                 HStack(spacing: 8) {
                                     choice(nil) {
@@ -170,7 +185,11 @@ struct FormulaCardSheet: View {
                                     .accessibilityIdentifier("formula.card.photo.none")
                                     ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
                                         choice(candidate.id) {
-                                            PhotoThumbnail(photo: candidate, images: library.images, showsBadges: false)
+                                            PhotoThumbnail(
+                                                photo: library.preview(candidate, applying: formula) ?? candidate,
+                                                images: library.images,
+                                                showsBadges: false,
+                                                bypassesPause: true)
                                         }
                                         .accessibilityLabel(candidate.filename)
                                         .accessibilityIdentifier("formula.card.photo.\(index)")
@@ -206,6 +225,9 @@ struct FormulaCardSheet: View {
                 }
             }
             .task(id: photoID) { await prepare() }
+            .sheet(isPresented: $showAllPhotos) {
+                FormulaCardPhotoPickerSheet(library: library, formula: formula, selection: $photoID)
+            }
             .failureAlert(String(localized: "formula.card.title", defaultValue: "Formula Card"), message: $failure)
         }
     }
@@ -238,7 +260,7 @@ struct FormulaCardSheet: View {
                 guard let preview = library.preview(chosen, applying: formula) else {
                     throw LibraryFiles.Failure.image
                 }
-                picture = UIImage(cgImage: try await library.images.image(preview, thumbnail: false))
+                picture = UIImage(cgImage: try await library.images.unpausedImage(preview, thumbnail: false))
             } catch {
                 if Task.isCancelled { return }
                 failure = error.localizedDescription
@@ -260,5 +282,78 @@ struct FormulaCardSheet: View {
             try data.write(to: url, options: .atomic)
             file = url
         } catch { failure = error.localizedDescription }
+    }
+}
+
+/// Grid picker showing every photo in the library with this formula previewed.
+private struct FormulaCardPhotoPickerSheet: View {
+    let library: PhotoLibrary
+    let formula: Formula
+    @Binding var selection: UUID?
+    @Environment(\.dismiss) private var dismiss
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 2) {
+                    tile(id: nil) {
+                        Color(uiColor: .secondarySystemBackground).overlay {
+                            Image(systemName: "nosign").font(.title3).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel(String(localized: "formula.card.no_photo", defaultValue: "No photo"))
+                    .accessibilityIdentifier("formula.card.picker.none")
+
+                    ForEach(Array(library.photos.reversed())) { item in
+                        tile(id: item.id) {
+                            PhotoThumbnail(
+                                photo: library.preview(item, applying: formula) ?? item,
+                                images: library.images,
+                                showsBadges: false,
+                                bypassesPause: true)
+                        }
+                        .accessibilityLabel(item.filename)
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .navigationTitle(String(localized: "formula.card.photo", defaultValue: "Photo"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetDismissButton { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func tile(id: UUID?, @ViewBuilder content: () -> some View) -> some View {
+        let selected = selection == id
+        return Button {
+            selection = id
+            dismiss()
+        } label: {
+            content()
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if selected {
+                        Rectangle().strokeBorder(Color.accentColor, lineWidth: 2.5)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title3)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.onAccent, Color.accentColor)
+                            .shadow(radius: 2)
+                            .padding(6)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

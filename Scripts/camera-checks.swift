@@ -211,6 +211,42 @@ import UniformTypeIdentifiers
             encodedHeaderDimensions: (4032, 3024))
         precondition(heic12.width == 4032 && heic12.height == 3024, "HEIC ignored encoded header dimensions: \(heic12)")
 
-        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, and CameraModel lifecycle reconciliation")
+        // 8. Camera EV bias persistence & hardware clamping across lens switches.
+        precondition(abs(CameraService.clampedExposureBias(1.3, min: -2, max: 2) - 1.3) < 1e-5)
+        precondition(abs(CameraService.clampedExposureBias(3.5, min: -2, max: 2) - 2.0) < 1e-5)
+        precondition(abs(CameraService.clampedExposureBias(-2.5, min: -1.5, max: 2) - (-1.5)) < 1e-5)
+
+        // 9. Camera EZ Mode recipe construction (As-Shot camera, Darkroom strip toggle, brightline gate aspect).
+        if let autoboy = BuiltInFormulae.all.first(where: { $0.name.contains("Autoboy") }),
+           let portra = BuiltInFormulae.all.first(where: { $0.name == "Portra Everyday" }) {
+            let noDarkroom = CameraEZSettings.ezRecipe(
+                from: autoboy, applyDarkroom: false, imageSize: CGSize(width: 4032, height: 3024))
+            precondition(
+                noDarkroom.flags["camera.auto_exposure"] == false,
+                "EZ recipe must force As-Shot camera (auto_exposure = false)")
+            precondition(
+                noDarkroom.dateBack == nil && noDarkroom.filmEdgeLayout == nil,
+                "applyDarkroom: false must strip Darkroom crop and date back")
+            let withDarkroom = CameraEZSettings.ezRecipe(
+                from: autoboy, applyDarkroom: true, imageSize: CGSize(width: 4032, height: 3024))
+            precondition(
+                withDarkroom.flags["camera.auto_exposure"] == false
+                    && withDarkroom.dateBack?.enabled == true
+                    && withDarkroom.filmEdgeLayout != nil,
+                "applyDarkroom: true must retain Darkroom gate and date back")
+            precondition(
+                abs((CameraEZSettings.brightlineAspect(for: autoboy, applyDarkroom: true) ?? 0) - 1.5) < 1e-5,
+                "Expected 3:2 (1.5) brightline gate aspect for Autoboy")
+            precondition(
+                CameraEZSettings.brightlineAspect(for: autoboy, applyDarkroom: false) == nil,
+                "Brightline gate aspect should be nil when applyDarkroom is false")
+            precondition(
+                CameraEZSettings.brightlineAspect(for: portra, applyDarkroom: true) == nil,
+                "Brightline gate aspect should be nil when formula has no film gate")
+        } else {
+            preconditionFailure("Expected Autoboy and Portra Everyday in BuiltInFormulae.all")
+        }
+
+        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, exposure bias clamping, Camera EZ Mode, and CameraModel lifecycle reconciliation")
     }
 }

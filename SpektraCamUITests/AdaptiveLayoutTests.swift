@@ -27,7 +27,7 @@ final class AdaptiveLayoutTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "io.github.runzeni.spektracam")
         app.launchArguments = ["--ui-test-library", "--reset-test-library", "--ui-test-import", photo]
         app.launch()
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 30))
         capture(app, orientation.isLandscape ? "wide-library" : "tall-library")
         app.buttons["camera.open"].tap()

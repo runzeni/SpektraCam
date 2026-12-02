@@ -13,8 +13,8 @@ struct BatchExportPanel: View {
         if case .print = chosen { return .original }
         return chosen
     }
-    @State private var format = PhotoExporter.Format.jpeg
-    @State private var quality = 0.95
+    @AppStorage(PhotoExporter.formatStorageKey) private var format = PhotoExporter.Format.jpeg
+    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = 1.0
     @State private var sharing = false
 
     init(items: [BatchExportItem], library: PhotoLibrary) {

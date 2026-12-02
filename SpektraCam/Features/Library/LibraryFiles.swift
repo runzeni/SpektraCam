@@ -398,6 +398,8 @@ actor LibraryFiles {
 /// Captures stay in Application Support until their library index commit succeeds.
 nonisolated struct CameraInbox: Sendable {
     private static let supportedExtensions: Set<String> = ["dng", "heic", "jpg", "jpeg"]
+    private static let sequenceLock = NSLock()
+    private static let nextNumberKey = "camera.nextImageNumber"
     let directory: URL
     var unreadableDirectory: URL { directory.appendingPathComponent("Unreadable", isDirectory: true) }
     init(root: URL) { directory = root.appendingPathComponent("CameraInbox", isDirectory: true) }
@@ -405,9 +407,22 @@ nonisolated struct CameraInbox: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ext = Self.supportedExtensions.contains(fileExtension.lowercased())
             ? fileExtension.lowercased() : "dng"
-        let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        let url = nextAvailableURL(fileExtension: ext)
         try data.write(to: url, options: .atomic)
         return url
+    }
+    private func nextAvailableURL(fileExtension ext: String) -> URL {
+        Self.sequenceLock.lock()
+        defer { Self.sequenceLock.unlock() }
+        var number = max(1, UserDefaults.standard.integer(forKey: Self.nextNumberKey))
+        var candidate: URL
+        repeat {
+            let name = String(format: "IMG_%04d", number)
+            candidate = directory.appendingPathComponent(name).appendingPathExtension(ext)
+            number += 1
+        } while FileManager.default.fileExists(atPath: candidate.path)
+        UserDefaults.standard.set(number > 9999 ? 1 : number, forKey: Self.nextNumberKey)
+        return candidate
     }
     func pending() throws -> [URL] {
         try listSupported(in: directory)

@@ -8,20 +8,10 @@ struct ParameterControl: View {
     private var isScatterMix: Bool { definition.id == "film_render.halation.scatter_amount" }
 
     private func choiceTitle(_ raw: String) -> String {
-        switch raw {
-        case "center_weighted":
-            String(localized: "option.metering.center_weighted", defaultValue: "Center Weighted")
-        case "matrix": String(localized: "option.metering.matrix", defaultValue: "Matrix")
-        case "multi_zone":
-            String(localized: "option.metering.multi_zone", defaultValue: "Multi Zone")
-        case "partial": String(localized: "option.metering.partial", defaultValue: "Partial")
-        case "highlight_weighted":
-            String(
-                localized: "option.metering.highlight_weighted", defaultValue: "Highlight Weighted")
-        case "median": String(localized: "option.metering.median", defaultValue: "Median")
-        case "average": String(localized: "option.metering.average", defaultValue: "Average")
-        default: raw.replacingOccurrences(of: "_", with: " ").capitalized
+        if let metering = EditRecipe.MeteringMode(rawValue: raw) {
+            return metering.title
         }
+        return raw.replacingOccurrences(of: "_", with: " ").capitalized
     }
     var body: some View {
         if definition.defaultFlag != nil {
@@ -486,7 +476,7 @@ struct DefaultSlider: UIViewRepresentable {
             guard !interacting else { return }
             interacting = true
             defaultSide = side(of: parent.value)
-            feedback.prepare()
+            if Haptics.isEnabled { feedback.prepare() }
             parent.onEditingChanged(true)
         }
         @objc func ended() {
@@ -509,8 +499,8 @@ struct DefaultSlider: UIViewRepresentable {
                 * (parent.bounds.upperBound - parent.bounds.lowerBound)
             let newSide = side(of: raw)
             if newSide != 0 && defaultSide != 0 && newSide != defaultSide {
-                feedback.selectionChanged()
-                feedback.prepare()
+                Haptics.selection()
+                if Haptics.isEnabled { feedback.prepare() }
             }
             if newSide != 0 { defaultSide = newSide }
             parent.value = min(max(raw, parent.bounds.lowerBound), parent.bounds.upperBound)
@@ -563,8 +553,80 @@ struct DefaultSlider: UIViewRepresentable {
     }
 }
 
+nonisolated struct NumericEntryLogic: Sendable {
+    let minimum: Double?
+    let maximum: Double?
+    let step: Double
+    let digits: Int
+
+    var nudgeStep: Double {
+        max(step, pow(10.0, -Double(max(0, digits))))
+    }
+    var maxEntryDigits: Int {
+        let increment = nudgeStep
+        for d in max(0, digits)...4 {
+            let scaled = increment * pow(10.0, Double(d))
+            if abs(scaled.rounded() - scaled) < 1e-6 { return d }
+        }
+        return max(digits, 2)
+    }
+    func clamp(_ number: Double) -> Double {
+        let clamped = min(max(number, minimum ?? -.infinity), maximum ?? .infinity)
+        return abs(clamped) < 1e-9 ? 0.0 : clamped
+    }
+    func snap(_ number: Double) -> Double {
+        let snapped = (number / step).rounded() * step
+        return clamp(snapped)
+    }
+    func format(_ number: Double) -> String {
+        let normalized = abs(number) < 1e-9 ? 0.0 : number
+        return normalized.formatted(
+            .number.precision(.fractionLength(digits...maxEntryDigits)).grouping(.never))
+    }
+    func cleanedNumber(from text: String) -> Double? {
+        let separator = Locale.current.decimalSeparator ?? "."
+        var cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: separator, with: ".")
+            .replacingOccurrences(of: "\u{2212}", with: "-")
+        if cleaned.hasPrefix("+") { cleaned.removeFirst() }
+        guard let number = Double(cleaned), number.isFinite else { return nil }
+        return number
+    }
+    func parsed(from text: String) -> Double? {
+        guard let number = cleanedNumber(from: text),
+              minimum.map({ number >= $0 - 1e-9 }) ?? true,
+              maximum.map({ number <= $0 + 1e-9 }) ?? true
+        else { return nil }
+        return number
+    }
+    func nudged(text: String, workingValue: Double, direction: Double) -> Double {
+        let base = parsed(from: text) ?? workingValue
+        return snap(base + direction * nudgeStep)
+    }
+    enum SignResult: Equatable {
+        case text(String)
+        case value(Double)
+    }
+    func toggledSign(text: String) -> SignResult {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .text("-") }
+        if trimmed == "-" || trimmed == "\u{2212}" { return .text("") }
+        if let raw = cleanedNumber(from: trimmed) {
+            if abs(raw) < 1e-9 {
+                let isNegative = trimmed.hasPrefix("-") || trimmed.hasPrefix("\u{2212}")
+                let unsigned = isNegative ? String(trimmed.dropFirst()) : trimmed
+                return .text(isNegative ? unsigned : "-" + unsigned)
+            }
+            return .value(clamp(-raw))
+        }
+        let isNegative = trimmed.hasPrefix("-") || trimmed.hasPrefix("\u{2212}")
+        let unsigned = isNegative ? String(trimmed.dropFirst()) : trimmed
+        return .text(isNegative ? unsigned : "-" + unsigned)
+    }
+}
+
 /// A compact value editor anchored to the number it edits: the value as shown (same rounding and
-/// unit), typed directly or nudged by the slider's own step, with the range and a reset at hand.
+/// unit), typed directly or nudged by at least the visible decimal precision, with the range and a reset at hand.
 private struct NumericEntry: View {
     let title: String
     @Binding var value: Double
@@ -577,29 +639,32 @@ private struct NumericEntry: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var initialText = ""
+    @State private var workingValue = 0.0
     @State private var committed = false
     @FocusState private var isFocused: Bool
 
-    private func format(_ number: Double) -> String {
-        number.formatted(.number.precision(.fractionLength(digits)).grouping(.never))
+    private var logic: NumericEntryLogic {
+        NumericEntryLogic(minimum: minimum, maximum: maximum, step: step, digits: digits)
     }
-    private func clamp(_ number: Double) -> Double {
-        min(max(number, minimum ?? -.infinity), maximum ?? .infinity)
-    }
-    private var parsed: Double? {
-        let separator = Locale.current.decimalSeparator ?? "."
-        let cleaned = text.replacingOccurrences(of: separator, with: ".").replacingOccurrences(of: "\u{2212}", with: "-")
-        guard let number = Double(cleaned), number.isFinite,
-              minimum.map({ number >= $0 - 1e-9 }) ?? true, maximum.map({ number <= $0 + 1e-9 }) ?? true
-        else { return nil }
-        return number
-    }
-    private func set(_ number: Double) {
-        let snapped = clamp((number / step).rounded() * step)
-        value = snapped
-        let formatted = format(snapped)
+    private func format(_ number: Double) -> String { logic.format(number) }
+    private func clamp(_ number: Double) -> Double { logic.clamp(number) }
+    private var parsed: Double? { logic.parsed(from: text) }
+    private func set(_ number: Double, snapToStep: Bool = true) {
+        let resolved = snapToStep ? logic.snap(number) : logic.clamp(number)
+        workingValue = resolved
+        value = resolved
+        let formatted = format(resolved)
         text = formatted
         initialText = formatted
+    }
+    private func toggleSign() {
+        switch logic.toggledSign(text: text) {
+        case .text(let next):
+            text = next
+        case .value(let next):
+            set(next, snapToStep: false)
+            Haptics.selection()
+        }
     }
     private func commit() {
         guard let parsed else { return }
@@ -624,10 +689,10 @@ private struct NumericEntry: View {
                        systemImage: "arrow.counterclockwise") { set(defaultValue) }
                     .panelIconButton()
                 if (minimum ?? -1) < 0 {
-                    Button(String(localized: "control.change_sign", defaultValue: "Change Sign"), systemImage: "plusminus") {
-                        text = text.hasPrefix("-") ? String(text.dropFirst()) : "-" + text
-                    }
-                    .panelIconButton()
+                    Button(String(localized: "control.change_sign", defaultValue: "Change Sign"),
+                           systemImage: "plusminus", action: toggleSign)
+                        .panelIconButton()
+                        .accessibilityIdentifier("numeric.sign")
                 }
                 Button(String(localized: "common.done", defaultValue: "Done"), action: commit)
                     .adaptiveGlassButton(prominent: true).foregroundStyle(.onAccent).disabled(parsed == nil)
@@ -657,6 +722,7 @@ private struct NumericEntry: View {
         .padding(16)
         .frame(minWidth: 260, idealWidth: 304, maxWidth: 310)
         .onAppear {
+            workingValue = value
             let formatted = format(value)
             text = formatted
             initialText = formatted
@@ -673,9 +739,11 @@ private struct NumericEntry: View {
         Button(systemImage == "plus" ? String(localized: "control.increase", defaultValue: "Increase")
                                      : String(localized: "control.decrease", defaultValue: "Decrease"),
                systemImage: systemImage) {
-            set((parsed ?? value) + direction * step)
+            set(logic.nudged(text: text, workingValue: workingValue, direction: direction))
+            Haptics.selection()
         }
         .panelIconButton()
+        .accessibilityIdentifier(systemImage == "plus" ? "numeric.plus" : "numeric.minus")
         .buttonRepeatBehavior(.enabled)
     }
 }

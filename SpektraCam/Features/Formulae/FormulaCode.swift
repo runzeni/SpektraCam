@@ -30,12 +30,12 @@ struct FormulaCode: Equatable {
         let width = Int(image.extent.width)
         let height = Int(image.extent.height)
         guard width == height, width > 0 else { return nil }
-        var pixels = [UInt8](repeating: 255, count: width * height)
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
         CIContext(options: [.useSoftwareRenderer: true]).render(
-            image, toBitmap: &pixels, rowBytes: width, bounds: image.extent, format: .L8,
-            colorSpace: CGColorSpace(name: CGColorSpace.linearGray))
+            image, toBitmap: &rgba, rowBytes: width * 4, bounds: image.extent, format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
         // The generator pads the symbol with white. Keep the symbol alone; the card's paper is its margin.
-        let marked = (0..<width * height).filter { pixels[$0] < 128 }
+        let marked = (0..<width * height).filter { rgba[$0 * 4] < 128 }
         guard let first = marked.first, let last = marked.last else { return nil }
         let columns = marked.map { $0 % width }
         let (left, top) = (columns.min()!, first / width)
@@ -43,7 +43,7 @@ struct FormulaCode: Equatable {
         side = size
         dark = (0..<size * size).map { index in
             let (x, y) = (left + index % size, top + index / size)
-            return x < width && y < height && pixels[y * width + x] < 128
+            return x < width && y < height && rgba[(y * width + x) * 4] < 128
         }
     }
 

@@ -12,7 +12,8 @@ private struct Fixtures: Decodable { let curveCases: [CurveCase], spectralCase: 
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let decoder = JSONDecoder()
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
-        let fixture = try decoder.decode(Fixtures.self, from: Data(contentsOf: root.appending(path: "Reference/Fixtures/core-stages.json")))
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appending(path: "Reference/Fixtures")
+        let fixture = try decoder.decode(Fixtures.self, from: Data(contentsOf: fixtures.appending(path: "core-stages.json")))
         let engine = try MetalStages(source: String(contentsOf: root.appending(path: "Scripts/SpectralStages.metal"), encoding: .utf8))
         func vector(_ a: [Double]) -> SIMD4<Float> { .init(Float(a[0]), Float(a[1]), Float(a[2]), 1) }
         var maximum = 0.0, count = 0

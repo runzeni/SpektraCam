@@ -9,9 +9,10 @@ private struct Fixture: Decodable { let cases: [Case] }
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let library = try ModelLibrary(
             directory: root.appendingPathComponent("SpektraCam/Resources/ModelData"))
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let fixture = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/filtered-exposure.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("filtered-exposure.json")))
         var count = 0
         var maximum = 0.0
         func check(_ a: SIMD3<Double>, _ b: SIMD3<Double>, tolerance: Double) {

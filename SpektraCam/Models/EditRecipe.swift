@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Stable upstream parameter paths keep UI names separate from the physical model.
@@ -55,6 +56,40 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         var id: Self { self }
         var title: String { self == .spektrafilm ? "Spektrafilm" : "3D LUT" }
     }
+    enum MeteringMode: String, Codable, CaseIterable, Identifiable, Sendable {
+        case asShot = "as_shot"
+        case centerWeighted = "center_weighted"
+        case matrix = "matrix"
+        case multiZone = "multi_zone"
+        case partial = "partial"
+        case highlightWeighted = "highlight_weighted"
+        case median = "median"
+        case average = "average"
+        var id: Self { self }
+        static var autoMethods: [Self] {
+            [.centerWeighted, .matrix, .multiZone, .partial, .highlightWeighted, .median, .average]
+        }
+        var title: String {
+            switch self {
+            case .asShot:
+                String(localized: "option.metering.as_shot", defaultValue: "As Shot")
+            case .centerWeighted:
+                String(localized: "option.metering.center_weighted", defaultValue: "Center Weighted")
+            case .matrix:
+                String(localized: "option.metering.matrix", defaultValue: "Matrix")
+            case .multiZone:
+                String(localized: "option.metering.multi_zone", defaultValue: "Multi Zone")
+            case .partial:
+                String(localized: "option.metering.partial", defaultValue: "Partial")
+            case .highlightWeighted:
+                String(localized: "option.metering.highlight_weighted", defaultValue: "Highlight Weighted")
+            case .median:
+                String(localized: "option.metering.median", defaultValue: "Median")
+            case .average:
+                String(localized: "option.metering.average", defaultValue: "Average")
+            }
+        }
+    }
     struct LUTSlot: Codable, Equatable, Sendable {
         var id: String? = nil
         var mix = 1.0
@@ -66,6 +101,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         var mode = LookMode.spektrafilm
         var first = LUTSlot()
         var second = LUTSlot(mix: 0)
+        var effectsStockID: String? = nil
         var identifiers: Set<String> { Set([first.id, second.id].compactMap { $0 }) }
         var activeSlots: [LUTSlot] {
             guard enabled, mode == .lut else { return [] }
@@ -73,14 +109,21 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         }
         var activeIdentifiers: Set<String> { Set(activeSlots.compactMap(\.id)) }
         init() {}
-        enum CodingKeys: String, CodingKey { case enabled, mode, first, second }
+        enum CodingKeys: String, CodingKey { case enabled, mode, first, second, effectsStockID }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
             mode = try values.decodeIfPresent(LookMode.self, forKey: .mode) ?? .spektrafilm
             first = try values.decodeIfPresent(LUTSlot.self, forKey: .first) ?? LUTSlot()
             second = try values.decodeIfPresent(LUTSlot.self, forKey: .second) ?? LUTSlot(mix: 0)
+            let rawEffects = try values.decodeIfPresent(String.self, forKey: .effectsStockID)
+            effectsStockID = (rawEffects == "kodak_portra_400") ? nil : rawEffects
         }
+    }
+    struct AppliedFormula: Codable, Equatable, Sendable {
+        let id: UUID
+        var name: String
+        var baseDigest: String
     }
     var look = Look()
     var tone = Tone()
@@ -98,6 +141,8 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
     var filmEdgeSelection: FilmEdgeSelection?
     var filmEdgeLayout: FilmEdgeLayout?
     var distress: FilmEdgeDistress?
+    var dateBack: DateBackConfig?
+    var appliedFormula: AppliedFormula?
     var temperature: Double?
     var numbers: [String: Double] = [:]
     var flags: [String: Bool] = [:]
@@ -108,7 +153,8 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         case source, tone, look, monochromeGrain, mix, version, upstreamRevision, filmID, printID,
             scanFilm,
             crop,
-            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, temperature,
+            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, dateBack,
+            appliedFormula, temperature,
             numbers,
             flags, choices
     }
@@ -137,17 +183,22 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         filmEdgeSelection = try values.decodeIfPresent(FilmEdgeSelection.self, forKey: .filmEdgeSelection)
         filmEdgeLayout = try values.decodeIfPresent(FilmEdgeLayout.self, forKey: .filmEdgeLayout)
         distress = try values.decodeIfPresent(FilmEdgeDistress.self, forKey: .distress)
+        dateBack = try values.decodeIfPresent(DateBackConfig.self, forKey: .dateBack)
+        appliedFormula = try values.decodeIfPresent(AppliedFormula.self, forKey: .appliedFormula)
         temperature = try values.decodeIfPresent(Double.self, forKey: .temperature)
         numbers = try values.decodeIfPresent([String: Double].self, forKey: .numbers) ?? [:]
         flags = try values.decodeIfPresent([String: Bool].self, forKey: .flags) ?? [:]
         choices = try values.decodeIfPresent([String: String].self, forKey: .choices) ?? [:]
     }
 
+    var lutEffectsStockID: String {
+        look.effectsStockID ?? "kodak_portra_400"
+    }
     func number(_ path: String) -> Double {
         numbers[path] ?? defaultNumber(path)
     }
     func defaultNumber(_ path: String) -> Double {
-        StockDefaults.numbers[look.mode == .lut ? "kodak_portra_400" : filmID]?[path]
+        StockDefaults.numbers[look.mode == .lut ? lutEffectsStockID : filmID]?[path]
             ?? ParameterDefinition.byPath[path]?.defaultNumber ?? 0
     }
     func flag(_ path: String) -> Bool {
@@ -157,12 +208,26 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         choices[path] ?? ParameterDefinition.byPath[path]?.defaultChoice ?? ""
     }
     mutating func removeDefaultOverrides() {
+        if look.effectsStockID == "kodak_portra_400" { look.effectsStockID = nil }
         numbers = numbers.filter { defaultNumber($0.key) != $0.value }
         flags = flags.filter { ParameterDefinition.byPath[$0.key]?.defaultFlag != $0.value }
         choices = choices.filter { ParameterDefinition.byPath[$0.key]?.defaultChoice != $0.value }
         if filmEdgeLayout != nil || (distress?.hasCleanPrintEffects != true && distress?.scratchesInImage != true) {
             distress = nil
         }
+        if dateBack?.enabled != true {
+            dateBack = nil
+        }
+    }
+    /// Switch the reference film stock used for grain & halation when in 3D LUT mode.
+    mutating func selectLUTEffectsStock(_ stock: FilmStock) {
+        let resolved = stock.id == "kodak_portra_400" ? nil : stock.id
+        guard look.effectsStockID != resolved else { return }
+        let resetKeys = numbers.keys.filter {
+            $0.hasPrefix("film_render.grain.") || $0.hasPrefix("film_render.halation.")
+        }
+        for key in resetKeys { numbers.removeValue(forKey: key) }
+        look.effectsStockID = resolved
     }
     /// A new stock uses its natural route; a print choice is retained for later printing.
     mutating func selectFilm(_ stock: FilmStock) {
@@ -187,6 +252,39 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         copy.filmEdgeSelection = nil
         copy.filmEdgeLayout = nil
         copy.distress = nil
+        copy.appliedFormula = nil
+        if let active = activeDateBack, active.isActiveInFrame {
+            copy.dateBack = active
+            copy.crop = crop
+            copy.geometry = geometry.orientationOnly
+        } else {
+            copy.dateBack = nil
+        }
+        return copy
+    }
+    var activeDateBack: DateBackConfig? {
+        dateBack?.enabled == true ? dateBack : nil
+    }
+    /// Stable digest representing everything a saved Formula can alter, excluding framing.
+    var formulaStateDigest: String {
+        var normalized = self
+        normalized.crop = CropSelection()
+        normalized.geometry = ImageGeometry()
+        normalized.appliedFormula = nil
+        normalized.dateBack = normalized.dateBack?.portableCopy
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(normalized) else { return "" }
+        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+    var appliedFormulaLabel: String? {
+        guard let applied = appliedFormula else { return nil }
+        let modified = applied.baseDigest != formulaStateDigest
+        return modified ? "\(applied.name) •" : applied.name
+    }
+    var withoutAppliedFormula: Self {
+        var copy = self
+        copy.appliedFormula = nil
         return copy
     }
     var activeCleanPrintDistress: FilmEdgeDistress? {
@@ -203,6 +301,20 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         return copy
     }
     var bypassesPrint: Bool { look.mode == .spektrafilm && scanFilm }
+    var meteringMode: MeteringMode {
+        get {
+            guard flag("camera.auto_exposure") else { return .asShot }
+            return MeteringMode(rawValue: choice("camera.auto_exposure_method")) ?? .centerWeighted
+        }
+        set {
+            if newValue == .asShot {
+                flags["camera.auto_exposure"] = false
+            } else {
+                flags["camera.auto_exposure"] = true
+                choices["camera.auto_exposure_method"] = newValue.rawValue
+            }
+        }
+    }
     var resolvedFilmEdgeType: FilmEdgeType {
         (filmEdgeSelection ?? FilmEdgeSelection()).resolvedType(for: self)
     }

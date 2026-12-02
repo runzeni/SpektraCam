@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// One standard circular action size (`44 × 44` visible circle and touch target, matching native
 /// navigation bar items) shared across toolbars, floating photo actions, Compare, Loupe, and Crop.
@@ -130,7 +133,10 @@ struct CameraButton: View {
         Button(
             String(localized: "camera.camera", defaultValue: "Camera"),
             systemImage: "camera"
-        ) { openCamera?() }
+        ) {
+            Haptics.impact(.light)
+            openCamera?()
+        }
         .buttonBorderShape(.circle)
         .accessibilityLabel(String(localized: "camera.camera", defaultValue: "Camera"))
     }
@@ -163,6 +169,13 @@ struct PhotoThumbnail: View {
             .clipped().contentShape(.rect)
             .overlay(alignment: .topLeading) {
                 if showsBadges && photo.isRAW { PhotoBadge(text: "RAW").padding(6) }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if showsBadges && photo.isStarred {
+                    PhotoBadge(symbol: "star.fill", compact: true)
+                        .accessibilityIdentifier("photo.badge.starred")
+                        .padding(6)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 if showsBadges && photo.hasEdits {

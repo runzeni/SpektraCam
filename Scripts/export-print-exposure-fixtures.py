@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-import json,math,os,pathlib,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('MPLBACKEND','Agg');os.environ.setdefault('NUMBA_NUM_THREADS','4')
+import os,json,math,os,pathlib,sys
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES));sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('MPLBACKEND','Agg');os.environ.setdefault('NUMBA_NUM_THREADS','4')
 import numpy as np
 from spektrafilm.runtime.params_builder import init_params,digest_params
 from spektrafilm.runtime.pipeline import SimulationPipeline
 from spektrafilm.model.illuminants import standard_illuminant
 from spektrafilm.profiles.io import load_profile
 rng=np.random.default_rng(20261031);profiles={};cases=[]
-prints=[p.stem for p in sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json')) if load_profile(p.stem).info.stage=='printing']
+prints=[p.stem for p in sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json')) if load_profile(p.stem).info.stage=='printing']
 for film in ['kodak_portra_400','fujifilm_pro_400h','kodak_vision3_500t']:
  for paper in prints:
   for variant in range(4):
@@ -33,4 +36,4 @@ def safe(v):
  if isinstance(v,dict):return {k:safe(x) for k,x in v.items()}
  return v
 result=dict(profiles=profiles,illuminant=standard_illuminant('TH-KG3').tolist(),wavelengths=np.arange(380,781,5).tolist(),cases=cases)
-(ROOT/'Reference/Fixtures/print-exposure-stages.json').write_text(json.dumps(safe(result),allow_nan=False,separators=(',',':'))+'\n');print('Exported print-exposure fixtures:',len(cases),'cases')
+(FIXTURES/'print-exposure-stages.json').write_text(json.dumps(safe(result),allow_nan=False,separators=(',',':'))+'\n');print('Exported print-exposure fixtures:',len(cases),'cases')

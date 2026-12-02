@@ -10,11 +10,9 @@ build/
 !.env.example
 *.p12
 *.mobileprovision
-Reference/.venv/
-Reference/upstream/
-Reference/results/
-Reference/Inputs/
+Reference/
+Research/
+.agents/
+skills-lock.json
 **/__pycache__/
-# Local audit archive and old scaffold generator.
-Reference/upstream-*.zip
 Scripts/generate-catalog.py

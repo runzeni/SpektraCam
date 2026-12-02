@@ -17,7 +17,7 @@ final class FormulaTests: XCTestCase {
         }
     }
     @MainActor private func cells(_ app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'"))
     }
     @MainActor private func edited(_ app: XCUIApplication) -> Int {
         cells(app).allElementsBoundByIndex.filter { $0.value as? String == "Edited" }.count
@@ -155,7 +155,6 @@ final class FormulaTests: XCTestCase {
         cells(app).element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["photo.revert"].waitForExistence(timeout: 10))
         app.buttons["photo.revert"].tap()
-        app.buttons["photo.revert.menuAction"].tap()
         app.buttons["Revert to Original"].tap()
         expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: app.buttons["photo.revert"])
         waitForExpectations(timeout: 10)

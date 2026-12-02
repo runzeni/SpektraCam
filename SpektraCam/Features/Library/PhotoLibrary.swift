@@ -29,10 +29,15 @@ import SwiftData
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var records: [UUID: LibrarySchemaV1.Record] = [:]
     @ObservationIgnored private var deletedRecords: [UUID: LibrarySchemaV3.DeletedRecord] = [:]
+    @ObservationIgnored private var starredRecords: [UUID: LibrarySchemaV4.StarredRecord] = [:]
     @ObservationIgnored private var purgingIDs: Set<UUID> = []
     @ObservationIgnored var failNextSaveForTesting = false
     @ObservationIgnored private var indexByID: [UUID: Int] = [:]
-    @ObservationIgnored private var filterCache: [LibraryFilter: FilterSnapshot] = [:]
+    private struct FilterCacheKey: Hashable {
+        let filter: LibraryFilter
+        let sortOrder: LibrarySortOrder
+    }
+    @ObservationIgnored private var filterCache: [FilterCacheKey: FilterSnapshot] = [:]
     @ObservationIgnored private var filterCacheDay: Date?
     private(set) var importedAssetIdentifiers: [String] = []
     private(set) var applePhotosIDs: Set<UUID> = []
@@ -79,7 +84,7 @@ import SwiftData
                 appropriateFor: nil, create: true
             ).appendingPathComponent("SpektraCam")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let schema = Schema(versionedSchema: LibrarySchemaV3.self)
+        let schema = Schema(versionedSchema: LibrarySchemaV4.self)
         let configuration = ModelConfiguration(
             "Library", schema: schema,
             url: root.appendingPathComponent("Library.store"), cloudKitDatabase: .none)
@@ -90,16 +95,24 @@ import SwiftData
         for record in try context.fetch(FetchDescriptor<LibrarySchemaV1.Record>()) {
             records[record.id] = record
         }
-        var cleanedOrphanTombstones = false
+        var cleanedOrphanRecords = false
         for tombstone in try context.fetch(FetchDescriptor<LibrarySchemaV3.DeletedRecord>()) {
             if records[tombstone.photoID] != nil {
                 deletedRecords[tombstone.photoID] = tombstone
             } else {
                 context.delete(tombstone)
-                cleanedOrphanTombstones = true
+                cleanedOrphanRecords = true
             }
         }
-        if cleanedOrphanTombstones { try? context.save() }
+        for star in try context.fetch(FetchDescriptor<LibrarySchemaV4.StarredRecord>()) {
+            if records[star.photoID] != nil {
+                starredRecords[star.photoID] = star
+            } else {
+                context.delete(star)
+                cleanedOrphanRecords = true
+            }
+        }
+        if cleanedOrphanRecords { try? context.save() }
         files = try LibraryFiles(root: root, cache: cache, validIDs: Set(records.keys))
         images = LibraryImages(files: files, directory: modelDirectory ?? Bundle.main.resourceURL!)
         luts = LUTLibrary(root: root)
@@ -119,6 +132,11 @@ import SwiftData
         }
         try context.save()
     }
+    private func snapshot(for record: LibrarySchemaV1.Record) throws -> LibraryPhoto {
+        var result = try record.snapshot()
+        result.isStarred = starredRecords[record.id] != nil
+        return result
+    }
     private func reloadDerivedState() throws {
         let reference = now()
         var active: [LibraryPhoto] = []
@@ -126,7 +144,7 @@ import SwiftData
         var deleted: [DeletedPhoto] = []
         for record in records.values {
             guard !purgingIDs.contains(record.id) else { continue }
-            let snapshot = try record.snapshot()
+            let snapshot = try snapshot(for: record)
             if let tombstone = deletedRecords[record.id] {
                 if tombstone.expiresAt > reference {
                     deleted.append(
@@ -190,7 +208,9 @@ import SwiftData
     }
     /// Memoized per-filter visible slice, day sections, and edited-photo set so selection
     /// taps and UI state transitions stay O(1) even with thousands of photos.
-    func grouped(for filter: LibraryFilter) -> FilterSnapshot {
+    func grouped(
+        for filter: LibraryFilter, sortOrder: LibrarySortOrder = .dateCaptured
+    ) -> FilterSnapshot {
         let current = photos
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
@@ -198,25 +218,75 @@ import SwiftData
             filterCache.removeAll()
             filterCacheDay = today
         }
-        if let cached = filterCache[filter] { return cached }
-        let visible = filter == .all ? current : current.filter { filter.includes($0) }
+        let cacheKey = FilterCacheKey(filter: filter, sortOrder: sortOrder)
+        if let cached = filterCache[cacheKey] { return cached }
+        let filtered = filter == .all ? current : current.filter { filter.includes($0) }
+        let visible: [LibraryPhoto]
         var sections: [(day: Date, photos: [LibraryPhoto])] = []
         var editedIDs = Set<UUID>()
-        for item in visible.reversed() {
-            if item.hasEdits { editedIDs.insert(item.id) }
-            let day = calendar.startOfDay(for: item.date)
-            if sections.last?.day == day {
-                sections[sections.count - 1].photos.append(item)
-            } else {
-                sections.append((day, [item]))
+        switch sortOrder {
+        case .dateCaptured:
+            visible = filtered
+            for item in visible.reversed() {
+                if item.hasEdits { editedIDs.insert(item.id) }
+                let day = calendar.startOfDay(for: item.date)
+                if sections.last?.day == day {
+                    sections[sections.count - 1].photos.append(item)
+                } else {
+                    sections.append((day, [item]))
+                }
+            }
+        case .dateAdded:
+            visible = filtered.sorted { a, b in
+                a.importedAt == b.importedAt ? Self.order(a, b) : a.importedAt < b.importedAt
+            }
+            for item in visible where item.hasEdits { editedIDs.insert(item.id) }
+            if !visible.isEmpty {
+                sections = [(day: Date.distantPast, photos: Array(visible.reversed()))]
             }
         }
         let snapshot = FilterSnapshot(visible: visible, sections: sections, editedIDs: editedIDs)
-        filterCache[filter] = snapshot
+        filterCache[cacheKey] = snapshot
         return snapshot
     }
-    func filteredPhotos(_ filter: LibraryFilter) -> [LibraryPhoto] {
-        grouped(for: filter).visible
+    func filteredPhotos(
+        _ filter: LibraryFilter, sortOrder: LibrarySortOrder = .dateCaptured
+    ) -> [LibraryPhoto] {
+        grouped(for: filter, sortOrder: sortOrder).visible
+    }
+    func setStarred(_ starred: Bool, for ids: Set<UUID>) throws {
+        var inserted: [(UUID, LibrarySchemaV4.StarredRecord)] = []
+        var removed: [(UUID, LibrarySchemaV4.StarredRecord)] = []
+        for id in ids {
+            guard records[id] != nil, !isDeleted(id) else { continue }
+            if starred {
+                guard starredRecords[id] == nil else { continue }
+                let star = LibrarySchemaV4.StarredRecord(photoID: id, starredAt: now())
+                context.insert(star)
+                inserted.append((id, star))
+            } else if let star = starredRecords[id] {
+                context.delete(star)
+                removed.append((id, star))
+            }
+        }
+        guard !inserted.isEmpty || !removed.isEmpty else { return }
+        do { try saveContext() } catch {
+            context.rollback()
+            throw error
+        }
+        for (id, star) in inserted { starredRecords[id] = star }
+        for (id, _) in removed { starredRecords[id] = nil }
+        for (id, _) in inserted {
+            if let record = records[id] { updatePhoto(try snapshot(for: record)) }
+        }
+        for (id, _) in removed {
+            if let record = records[id] { updatePhoto(try snapshot(for: record)) }
+        }
+    }
+    @discardableResult func toggleStar(for id: UUID) throws -> Bool {
+        let next = starredRecords[id] == nil
+        try setStarred(next, for: [id])
+        return next
     }
     func handleSceneBackground() async {
         savePending()
@@ -235,7 +305,7 @@ import SwiftData
             if let tombstone = deletedRecords[id], tombstone.expiresAt > now(), let record = records[id] {
                 switch deletedPolicy {
                 case .requireConfirmation: throw DeletedDuplicateError(photoIDs: [id])
-                case .ignoreBackgroundRetry: return try record.snapshot()
+                case .ignoreBackgroundRetry: return try snapshot(for: record)
                 }
             }
         }
@@ -253,11 +323,11 @@ import SwiftData
                 }
                 switch deletedPolicy {
                 case .requireConfirmation: throw DeletedDuplicateError(photoIDs: [existing.id])
-                case .ignoreBackgroundRetry: return try existing.snapshot()
+                case .ignoreBackgroundRetry: return try snapshot(for: existing)
                 }
             }
             try rememberSource(assetIdentifier, photoID: existing.id)
-            return try existing.snapshot()
+            return try snapshot(for: existing)
         }
         do {
             let record = try LibrarySchemaV1.Record(imported)
@@ -394,7 +464,7 @@ import SwiftData
             guard metadata != photo.metadata else { continue }
             record.metadataData = try JSONEncoder().encode(metadata)
             try context.save()
-            updatePhoto(try record.snapshot())
+            updatePhoto(try snapshot(for: record))
         }
     }
     func queueRecipe(_ recipe: EditRecipe, for id: UUID, immediate: Bool = false) {
@@ -425,7 +495,7 @@ import SwiftData
             let id = photos[index].id
             guard !isDeleted(id), let record = records[id], record.renderKey != photos[index].renderKey
             else { continue }
-            photos[index] = try record.snapshot()
+            photos[index] = try snapshot(for: record)
             changed = true
         }
         if changed { filterCache.removeAll() }
@@ -479,7 +549,8 @@ import SwiftData
         }
         return try await apply(
             Set(formula.parts).intersection(parts ?? Set(formula.parts)), of: formula.recipe, to: ids,
-            partVersions: formula.partVersions)
+            partVersions: formula.partVersions,
+            appliedFormula: (id: formula.id, name: formula.name))
     }
     /// The photo as a formula would leave it, for a thumbnail. Nothing is saved.
     func preview(_ photo: LibraryPhoto, applying formula: Formula) -> LibraryPhoto? {
@@ -493,7 +564,7 @@ import SwiftData
             next.constrainFilmEdgeCrop(
                 imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
         }
-        guard next != saved else { return photo }
+        guard next.withoutAppliedFormula != saved.withoutAppliedFormula else { return photo }
         guard let data = try? LibraryPhoto.recipeData(next) else { return nil }
         var result = photo
         result.recipeData = data
@@ -503,7 +574,8 @@ import SwiftData
     }
     private func apply(
         _ parts: Set<EditRecipe.Part>, of source: EditRecipe, to ids: Set<UUID>,
-        partVersions: [EditRecipe.Part: Int] = [:]
+        partVersions: [EditRecipe.Part: Int] = [:],
+        appliedFormula: (id: UUID, name: String)? = nil
     ) async throws -> PasteOutcome {
         guard !parts.isEmpty else { return PasteOutcome() }
         try flushPending()
@@ -519,6 +591,10 @@ import SwiftData
                 continue
             }
             var next = base.taking(parts, from: source, rawTarget: photo.isRAW, partVersions: partVersions)
+            if let meta = appliedFormula {
+                next.appliedFormula = EditRecipe.AppliedFormula(
+                    id: meta.id, name: meta.name, baseDigest: next.formulaStateDigest)
+            }
             if photo.metadata.width > 0, photo.metadata.height > 0 {
                 next.constrainFilmEdgeCrop(
                     imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
@@ -563,7 +639,7 @@ import SwiftData
             throw error
         }
         for (record, _, _) in changes {
-            updatePhoto(try record.snapshot())
+            updatePhoto(try snapshot(for: record))
         }
     }
     /// Commit reference changes before deleting files. Failure keeps original files and all other adjustments.
@@ -589,7 +665,7 @@ import SwiftData
             throw error
         }
         for (record, _, _, _) in changes {
-            updatePhoto(try record.snapshot())
+            updatePhoto(try snapshot(for: record))
         }
         luts.clearReferences(to: ids)
         copiedLook = copiedLook?.removingLUTs(ids)
@@ -603,7 +679,7 @@ import SwiftData
             saves[id]?.cancel()
             try persistRecipe(nil, record: record)
             pending[id] = nil
-            updatePhoto(try record.snapshot())
+            updatePhoto(try snapshot(for: record))
         }
         await images.discardPreviews()
     }
@@ -620,7 +696,7 @@ import SwiftData
             // Do not rewrite an unchanged legacy recipe just because its decoded schema
             // is newer. A pending save may already have updated only the database.
             pending[id] = nil
-            updatePhoto(try record.snapshot())
+            updatePhoto(try snapshot(for: record))
             return
         }
         if let recipe {
@@ -630,7 +706,7 @@ import SwiftData
             pending[id] = nil
             try persistRecipe(nil, record: record)
         }
-        let saved = try record.snapshot()
+        let saved = try snapshot(for: record)
         // Caches are replaceable. A cache failure must not undo a durable recipe save.
         // Viewer previews have their own resolution and color policy. Rebuild from the source,
         // rather than storing an editor interaction proxy under a higher-quality cache key.
@@ -648,7 +724,7 @@ import SwiftData
         guard let record = records[id], !isDeleted(id) else { return }
         record.locationName = name
         try context.save()
-        updatePhoto(try record.snapshot())
+        updatePhoto(try snapshot(for: record))
     }
     /// Soft-delete into Recently Deleted for 30 days, flushing pending edits atomically.
     func delete(_ ids: Set<UUID>) async throws {
@@ -745,23 +821,26 @@ import SwiftData
             pending[id] = nil
             if pasteUndo?.contains(id) == true { pasteUndo = nil }
             let tombstone = deletedRecords[id]
+            let starRecord = starredRecords[id]
             let links = sourcesByPhoto[id] ?? []
             do {
-                let snapshot = try record.snapshot()
-                let staged = try await files.stageRemoval(snapshot)
+                let item = try snapshot(for: record)
+                let staged = try await files.stageRemoval(item)
                 context.delete(record)
                 if let tombstone { context.delete(tombstone) }
+                if let starRecord { context.delete(starRecord) }
                 for link in links { context.delete(link) }
                 do { try saveContext() } catch {
                     context.rollback()
-                    try? await files.restore(staged, photo: snapshot)
+                    try? await files.restore(staged, photo: item)
                     throw error
                 }
                 for link in links { sources[link.assetIdentifier] = nil }
                 records[id] = nil
                 deletedRecords[id] = nil
+                starredRecords[id] = nil
                 purgedAny = true
-                await files.finishRemoval(staged, photo: snapshot)
+                await files.finishRemoval(staged, photo: item)
             } catch {
                 if throwOnError {
                     if purgedAny { await images.discardPreviews() }

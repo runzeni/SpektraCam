@@ -14,9 +14,10 @@ private struct Fixture: Decodable { let cases: [Case], strengths: [Strength] }
 @main struct Checks {
     static func main() async throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let f = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/diffusion-stages.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("diffusion-stages.json")))
         func rgb(_ x: [Double]) -> SIMD3<Double> { .init(x[0], x[1], x[2]) }
         let source = try String(
             contentsOf: root.appendingPathComponent(

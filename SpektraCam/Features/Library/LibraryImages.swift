@@ -42,11 +42,19 @@ actor LibraryImages {
     func image(_ photo: LibraryPhoto, thumbnail: Bool) async throws -> CGImage {
         let maximum =
             thumbnail ? ImportedPhoto.thumbnailMaximumPixelSize : PreviewQuality.libraryMaximum
-        let scope = photo.isEphemeralPreview ? "formula-" : ""
-        let requestKey = "\(scope)\(photo.id)-\(photo.renderKey)-\(thumbnail)-\(maximum)"
+        if photo.isEphemeralPreview {
+            return try await load(photo, thumbnail: thumbnail, maximum: maximum)
+        }
+        let requestKey = "\(photo.id)-\(photo.renderKey)-\(thumbnail)-\(maximum)"
         return try await requests.value(for: requestKey) {
             try await self.load(photo, thumbnail: thumbnail, maximum: maximum)
         }
+    }
+    /// Load a thumbnail or preview without waiting on a paused editor request pool.
+    func unpausedImage(_ photo: LibraryPhoto, thumbnail: Bool) async throws -> CGImage {
+        let maximum =
+            thumbnail ? ImportedPhoto.thumbnailMaximumPixelSize : PreviewQuality.libraryMaximum
+        return try await load(photo, thumbnail: thumbnail, maximum: maximum)
     }
     /// Camera's library button must paint on a cache hit or cold miss even when an editor
     /// underneath has paused the shared library request pool.
@@ -160,7 +168,8 @@ actor LibraryImages {
             data: source.data, temperature: source.description.temperature,
             lutDirectory: files.root.appendingPathComponent("LUTs"), previewMaximum: maximum,
             resources: resources, sourceType: source.description.type,
-            description: source.description, cachesIntermediates: false)
+            description: source.description, cachesIntermediates: false,
+            captureDate: photo.date, metadata: photo.metadata)
         let cropped = try await renderer.renderPresentation(recipe, maximum: maximum)
         try Task.checkCancellation()
         if thumbnail { return try await files.storeThumbnail(cropped, photo: photo) }

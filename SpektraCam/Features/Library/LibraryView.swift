@@ -13,6 +13,9 @@ struct LibraryView: View {
     @Binding var path: [LibraryRoute]
     var scrollToLatestRequest = 0
     @State private var filter = LibraryFilter.all
+    @AppStorage(LibrarySortOrder.storageKey) private var sortOrderRaw = LibrarySortOrder.dateCaptured.rawValue
+    @AppStorage("library.columnCount") private var storedColumnCount = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selecting = false
     @State private var selection: Set<UUID> = []
     @State private var importSource: ImportSource?
@@ -50,7 +53,24 @@ struct LibraryView: View {
         let items: [BatchExportItem]
     }
     private enum ImportSource { case photos, files }
-    private var snapshot: PhotoLibrary.FilterSnapshot { library.grouped(for: filter) }
+    private var sortOrder: LibrarySortOrder {
+        LibrarySortOrder(rawValue: sortOrderRaw) ?? .dateCaptured
+    }
+    private var columnTiers: [Int] {
+        horizontalSizeClass == .regular ? [3, 5, 7] : [2, 3, 5]
+    }
+    private var resolvedColumnCount: Int {
+        let tiers = columnTiers
+        let defaultCount = horizontalSizeClass == .regular ? 5 : 3
+        guard storedColumnCount > 0 else { return defaultCount }
+        return tiers.min(by: { abs($0 - storedColumnCount) < abs($1 - storedColumnCount) }) ?? defaultCount
+    }
+    private var showsDayHeaders: Bool {
+        sortOrder == .dateCaptured && resolvedColumnCount != columnTiers.last
+    }
+    private var snapshot: PhotoLibrary.FilterSnapshot {
+        library.grouped(for: filter, sortOrder: sortOrder)
+    }
     private var visible: [LibraryPhoto] { snapshot.visible }
     private var sections: [(day: Date, photos: [LibraryPhoto])] { snapshot.sections }
     private func presented(_ source: ImportSource) -> Binding<Bool> {
@@ -146,6 +166,15 @@ struct LibraryView: View {
                             ) {
                                 ForEach(LibraryFilter.allCases) { Text($0.title).tag($0) }
                             }
+                            Divider()
+                            Picker(
+                                String(localized: "library.sort", defaultValue: "Sort"),
+                                selection: $sortOrderRaw
+                            ) {
+                                ForEach(LibrarySortOrder.allCases) {
+                                    Text($0.title).tag($0.rawValue)
+                                }
+                            }
                         } label: {
                             Label(
                                 String(localized: "library.filter", defaultValue: "Filter"),
@@ -198,7 +227,8 @@ struct LibraryView: View {
                                             id: $0.id, name: $0.filename,
                                             source: library.files.sourceURL($0),
                                             recipe: try library.recipe($0.id),
-                                            width: $0.metadata.width, height: $0.metadata.height)
+                                            width: $0.metadata.width, height: $0.metadata.height,
+                                            date: $0.date, metadata: $0.metadata)
                                     }
                                     if !items.isEmpty { batchRequest = BatchRequest(items: items) }
                                 } catch { failure = error.localizedDescription }
@@ -238,6 +268,26 @@ struct LibraryView: View {
                     }
                     ToolbarItem(placement: .bottomBar) {
                         if selecting {
+                            let allStarred = !selection.isEmpty && selection.allSatisfy {
+                                library.photo($0)?.isStarred == true
+                            }
+                            Button(
+                                allStarred
+                                    ? String(localized: "library.unstar", defaultValue: "Unstar")
+                                    : String(localized: "library.star", defaultValue: "Star"),
+                                systemImage: allStarred ? "star.slash" : "star"
+                            ) {
+                                do {
+                                    try library.setStarred(!allStarred, for: selection)
+                                    Haptics.selection()
+                                } catch { failure = error.localizedDescription }
+                            }
+                            .disabled(working || selection.isEmpty)
+                            .accessibilityIdentifier("library.star")
+                        }
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        if selecting {
                             Button(
                                 String(localized: "common.revert", defaultValue: "Revert"),
                                 systemImage: "arrow.uturn.backward"
@@ -272,8 +322,7 @@ struct LibraryView: View {
                                     String(
                                         localized:
                                             "library.revert_message",
-                                        defaultValue:
-                                            "This removes all edits from the selected app copies."))
+                                        defaultValue: "Removes edits from selected photos."))
                             }
                         } else {
                             Button {
@@ -340,20 +389,13 @@ struct LibraryView: View {
                         } message: {
                             let linkedCount = selection.filter { library.applePhotosIDs.contains($0) }.count
                             Text(
-                                linkedCount == selection.count
+                                linkedCount > 0
                                     ? String(
                                         localized: "library.delete_message",
-                                        defaultValue:
-                                            "This moves the app copies and their edits to Recently Deleted for 30 days. Your source photos in Apple Photos stay unchanged.")
-                                    : linkedCount == 0
-                                        ? String(
-                                            localized: "library.delete_app_only_message",
-                                            defaultValue:
-                                                "This moves the selected photos and their edits to Recently Deleted for 30 days before permanent removal from SpektraCam.")
-                                        : String(
-                                            localized: "library.delete_mixed_message",
-                                            defaultValue:
-                                                "This moves the selected photos and their edits to Recently Deleted for 30 days before permanent removal. Your Apple Photos originals stay unchanged.")
+                                        defaultValue: "Moves selected app copies to Recently Deleted for 30 days. Apple Photos originals stay.")
+                                    : String(
+                                        localized: "library.delete_app_only_message",
+                                        defaultValue: "Moves selected photos to Recently Deleted for 30 days.")
                             )
                         }
                     }
@@ -362,7 +404,7 @@ struct LibraryView: View {
                     switch route {
                     case .photo(let id):
                         PhotoDetailView(
-                            library: library, id: id, filter: filter,
+                            library: library, id: id, filter: filter, sortOrder: sortOrder,
                             isPresentingEditor: hasEditorInPath
                         ) { session, photoID, locationName in
                             let routeID = UUID()
@@ -414,6 +456,9 @@ struct LibraryView: View {
                     filter = .all
                     selecting = false
                     selection.removeAll()
+                    scrollRevision += 1
+                }
+                .onChange(of: sortOrderRaw) { _, _ in
                     scrollRevision += 1
                 }
                 .onChange(of: filter) { _, _ in
@@ -480,111 +525,66 @@ struct LibraryView: View {
                             localized: "library.empty_hint",
                             defaultValue: "Import photos from Photos or Files.")))
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        Color.clear.frame(height: 0).id("library.latest")
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 118), spacing: 2)],
-                            spacing: 2
-                        ) {
-                            ForEach(sections, id: \.day) { section in
-                                Section {
-                                    ForEach(section.photos) { photo in
-                                        Button {
-                                            if selecting {
-                                                if selection.contains(photo.id) {
-                                                    selection.remove(photo.id)
-                                                } else {
-                                                    selection.insert(photo.id)
-                                                }
-                                            } else {
-                                                path.append(.photo(photo.id))
-                                            }
-                                        } label: {
-                                            LibraryThumbnail(
-                                                photo: photo, images: library.images,
-                                                selecting: selecting,
-                                                selected: selection.contains(photo.id))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(
-                                            String(
-                                                localized: "library.photo_accessibility_summary",
-                                                defaultValue:
-                                                    "\(photo.filename), \(photo.isRAW ? "RAW" : photo.metadata.formatLabel), \(photo.date.formatted(date: .abbreviated, time: .shortened))"
-                                            )
-                                        )
-                                        .accessibilityValue(
-                                            photo.hasEdits
-                                                ? String(
-                                                    localized: "photo.edited",
-                                                    defaultValue: "Edited")
-                                                : String(
-                                                    localized: "photo.original",
-                                                    defaultValue: "Original")
-                                        )
-                                        .accessibilityAddTraits(
-                                            selection.contains(photo.id) ? .isSelected : []
-                                        )
-                                        .accessibilityIdentifier("library.photo.\(photo.id)")
-                                        .id(photo.id)
-                                        .contextMenu {
-                                            Button(
-                                                String(localized: "common.select", defaultValue: "Select"),
-                                                systemImage: "checkmark.circle"
-                                            ) {
-                                                selecting = true
-                                                selection = [photo.id]
-                                            }
-                                            if photo.hasEdits {
-                                                Button(
-                                                    String(localized: "look.copy", defaultValue: "Copy Look"),
-                                                    systemImage: "slider.horizontal.2.square.on.square"
-                                                ) { copyLook(photo.id) }
-                                            }
-                                            if library.copiedLook != nil {
-                                                Button(
-                                                    String(
-                                                        localized: "look.paste", defaultValue: "Paste Look…"),
-                                                    systemImage: "slider.horizontal.2.square.badge.arrow.down"
-                                                ) {
-                                                    pasteTargets = [photo.id]
-                                                    showPasteLook = true
-                                                }
-                                            }
-                                            formulaMenu { [photo.id] }
-                                            Button(
-                                                String(localized: "common.delete", defaultValue: "Delete"),
-                                                systemImage: "trash", role: .destructive
-                                            ) {
-                                                selecting = true
-                                                selection = [photo.id]
-                                                confirmDelete = true
-                                            }
-                                        }
-                                    }
-                                } header: {
-                                    Text(dayTitle(section.day)).font(.headline).frame(
-                                        maxWidth: .infinity, alignment: .leading
-                                    )
-                                    .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 10)
-                                }
+                #if canImport(UIKit)
+                LibraryCollectionGrid(
+                    sections: sections,
+                    images: library.images,
+                    formulae: library.formulae.allOrdered,
+                    installedLUTs: library.luts,
+                    canPasteLook: library.copiedLook != nil,
+                    showsHeaders: showsDayHeaders,
+                    selecting: selecting,
+                    selection: selection,
+                    columnCount: Binding(
+                        get: { resolvedColumnCount },
+                        set: { storedColumnCount = $0 }
+                    ),
+                    columnTiers: columnTiers,
+                    scrollRevision: scrollRevision,
+                    dayTitle: dayTitle,
+                    onTapPhoto: { id in
+                        if selecting {
+                            if selection.contains(id) {
+                                selection.remove(id)
+                            } else {
+                                selection.insert(id)
                             }
+                        } else {
+                            path.append(.photo(id))
+                        }
+                    },
+                    onSelectPhoto: { id in
+                        selecting = true
+                        selection = [id]
+                    },
+                    onToggleStar: { id in
+                        do {
+                            try library.toggleStar(for: id)
+                            Haptics.selection()
+                        } catch { failure = error.localizedDescription }
+                    },
+                    onCopyLook: copyLook,
+                    onPasteLook: { id in
+                        pasteTargets = [id]
+                        showPasteLook = true
+                    },
+                    onApplyFormula: { formula, id in applyFormula(formula, to: [id]) },
+                    onDeletePhoto: { id in
+                        working = true
+                        Task {
+                            do { try await library.delete([id]) }
+                            catch { failure = error.localizedDescription }
+                            working = false
                         }
                     }
-                    .adaptiveInitialTopScrollAnchor()
-                    .onChange(of: scrollRevision) { _, _ in
-                        proxy.scrollTo("library.latest", anchor: .top)
+                )
+                .onAppear {
+                    if handledCameraRequest != scrollToLatestRequest {
+                        scrollRevision += 1
                         handledCameraRequest = scrollToLatestRequest
                     }
-                    .onAppear {
-                        if handledCameraRequest != scrollToLatestRequest {
-                            proxy.scrollTo("library.latest", anchor: .top)
-                            handledCameraRequest = scrollToLatestRequest
-                        }
-                    }
-                    .accessibilityIdentifier("library.grid")
                 }
+                #endif
             }
             if working && !progress.isEmpty {
                 ImportProgress(text: progress)
@@ -592,13 +592,13 @@ struct LibraryView: View {
         }
         .background(PhotoTheme.canvas)
     }
-    /// Saved formulae as a submenu. A formula that cannot be applied here is shown disabled.
+    /// Saved & built-in formulae as a submenu. A formula that cannot be applied here is shown disabled.
     @ViewBuilder private func formulaMenu(_ targets: @escaping () -> Set<UUID>) -> some View {
-        if !library.formulae.items.isEmpty {
+        if !library.formulae.allItems.isEmpty {
             Menu(
                 String(localized: "formula.apply", defaultValue: "Apply Formula"), systemImage: "flask"
             ) {
-                ForEach(library.formulae.ordered) { formula in
+                ForEach(library.formulae.allOrdered) { formula in
                     Button(formula.name) { applyFormula(formula, to: targets()) }
                         .disabled(formula.problem(luts: library.luts) != nil)
                 }

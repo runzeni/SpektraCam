@@ -33,7 +33,7 @@ final class CameraLifecycleTests: XCTestCase {
             "--ui-test-camera-scene", "--ui-test-import", photo.path,
         ]
         app.launch()
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 30))
         for useLibraryButton in [false, true] {
             app.buttons["camera.open"].tap()
@@ -193,7 +193,7 @@ final class CameraLifecycleTests: XCTestCase {
             "--ui-test-camera-regular-only", "--ui-test-import", photo.path,
         ]
         app.launch()
-        let cell = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.photo.'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 30))
 
         app.buttons["camera.open"].tap()

@@ -85,6 +85,12 @@ final class FormulaCardTests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 60), "The card with a photo was never ready")
         sleep(1)
         capture(app, "card-sheet-photo")
+        XCTAssertTrue(app.buttons["formula.card.allPhotos"].exists)
+        app.buttons["formula.card.allPhotos"].tap()
+        let pickerNone = app.buttons["formula.card.picker.none"]
+        XCTAssertTrue(pickerNone.waitForExistence(timeout: 5))
+        pickerNone.tap()
+        XCTAssertTrue(share.waitForExistence(timeout: 20))
         app.buttons["formula.card.close"].tap()
 
         // A copied link pastes back as the formula that is already here.

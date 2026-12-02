@@ -3,9 +3,12 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-/// Saved formulae in the user's order. Each is one file, the same file that is shared.
+/// Saved user formulae on disk in the user's order, plus read-only built-in starter presets.
 @MainActor @Observable final class FormulaLibrary {
+    /// User-saved `.rnformula` files on disk. Built-ins live in `builtInItems` / `allItems`.
     private(set) var items: [Formula] = []
+    private(set) var builtInItems: [Formula] = []
+    private(set) var hiddenBuiltInIDs: Set<UUID> = []
     private(set) var favorites: Set<UUID> = []
     let directory: URL
     private let store: FormulaFiles
@@ -13,10 +16,21 @@ import UniformTypeIdentifiers
     init(root: URL) {
         directory = root.appendingPathComponent("Formulae", isDirectory: true)
         store = FormulaFiles(directory: directory)
+        if BuiltInFormulae.includesBuiltIns() {
+            builtInItems = BuiltInFormulae.all
+        }
     }
-    /// Favourites lead; otherwise the order of the manager's list.
+    /// User favourites lead user formulae.
     var ordered: [Formula] {
         items.filter { favorites.contains($0.id) } + items.filter { !favorites.contains($0.id) }
+    }
+    /// User formulae plus visible built-in starter presets.
+    var allItems: [Formula] { items + builtInItems }
+    /// Favourites across all formulae (user + built-in) lead, followed by remaining items.
+    var allOrdered: [Formula] {
+        let combined = allItems
+        return combined.filter { favorites.contains($0.id) }
+            + combined.filter { !favorites.contains($0.id) }
     }
     /// LUTs a formula calls for. A plain LUT delete keeps them.
     var lutIdentifiers: Set<String> {
@@ -24,7 +38,9 @@ import UniformTypeIdentifiers
             if formula.parts.contains(.look) { result.formUnion(formula.recipe.look.activeIdentifiers) }
         }
     }
-    func formula(_ id: UUID) -> Formula? { items.first { $0.id == id } }
+    func formula(_ id: UUID) -> Formula? {
+        items.first { $0.id == id } ?? BuiltInFormulae.all.first { $0.id == id }
+    }
     /// The stored file, which is also the file that is shared.
     nonisolated func fileURL(_ id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString).appendingPathExtension(Formula.fileExtension)
@@ -54,7 +70,11 @@ import UniformTypeIdentifiers
     func load() async throws {
         let saved = try await store.load()
         items = saved.items
-        favorites = saved.favorites
+        hiddenBuiltInIDs = saved.hiddenBuiltIns
+        builtInItems = BuiltInFormulae.includesBuiltIns()
+            ? BuiltInFormulae.all.filter { !hiddenBuiltInIDs.contains($0.id) }
+            : []
+        favorites = saved.favorites.intersection(Set(allItems.map(\.id)))
     }
     @discardableResult func save(_ formula: Formula) async throws -> Formula {
         try await store.save(formula)
@@ -62,16 +82,34 @@ import UniformTypeIdentifiers
         return formula
     }
     func rename(_ id: UUID, name: String, note: String) async throws {
+        guard !BuiltInFormulae.isBuiltIn(id) else { return }
         try await store.rename(id, name: name, note: note)
         try await load()
     }
     @discardableResult func duplicate(_ id: UUID, name: String) async throws -> UUID {
-        let copy = try await store.duplicate(id, name: name)
+        let copyID: UUID
+        if let builtIn = BuiltInFormulae.all.first(where: { $0.id == id }) {
+            let duplicated = try Formula.duplicating(try builtIn.data(), name: name)
+            copyID = try await store.add(duplicated.data, keepBoth: false)
+        } else {
+            copyID = try await store.duplicate(id, name: name)
+        }
         try await load()
-        return copy
+        return copyID
     }
     func remove(_ ids: Set<UUID>) async throws {
-        try await store.remove(ids)
+        let userIDs = ids.filter { !BuiltInFormulae.isBuiltIn($0) }
+        guard !userIDs.isEmpty else { return }
+        try await store.remove(userIDs)
+        try await load()
+    }
+    func setHiddenBuiltIn(_ id: UUID, _ hidden: Bool) async throws {
+        guard BuiltInFormulae.isBuiltIn(id) else { return }
+        try await store.setHiddenBuiltIn(id, hidden)
+        try await load()
+    }
+    func restoreBuiltIns() async throws {
+        try await store.restoreBuiltIns()
         try await load()
     }
     func setFavorite(_ id: UUID, _ favorite: Bool) async throws {
@@ -96,6 +134,17 @@ actor FormulaFiles {
         var version = 1
         var order: [UUID] = []
         var favorites: [UUID] = []
+        var hiddenBuiltIns: [UUID] = []
+
+        enum CodingKeys: String, CodingKey { case version, order, favorites, hiddenBuiltIns }
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            order = try c.decodeIfPresent([UUID].self, forKey: .order) ?? []
+            favorites = try c.decodeIfPresent([UUID].self, forKey: .favorites) ?? []
+            hiddenBuiltIns = try c.decodeIfPresent([UUID].self, forKey: .hiddenBuiltIns) ?? []
+        }
     }
     init(directory: URL) { self.directory = directory }
 
@@ -112,8 +161,12 @@ actor FormulaFiles {
     }
     /// The files are the truth. The index only orders them, so a lost index loses no formula,
     /// and a file this build cannot read stays on disk untouched.
-    func load() throws -> (items: [Formula], favorites: Set<UUID>) {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return ([], []) }
+    func load() throws -> (items: [Formula], favorites: Set<UUID>, hiddenBuiltIns: Set<UUID>) {
+        let saved = readIndex()
+        let hidden = Set(saved.hiddenBuiltIns)
+        guard FileManager.default.fileExists(atPath: directory.path) else {
+            return ([], Set(saved.favorites), hidden)
+        }
         var found: [UUID: Formula] = [:]
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         where file.pathExtension == Formula.fileExtension {
@@ -122,10 +175,9 @@ actor FormulaFiles {
             else { continue }
             found[formula.id] = formula
         }
-        let saved = readIndex()
         var items = saved.order.compactMap { found.removeValue(forKey: $0) }
         items += found.values.sorted { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
-        return (items, Set(saved.favorites).intersection(items.map(\.id)))
+        return (items, Set(saved.favorites), hidden)
     }
     func save(_ formula: Formula) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -189,9 +241,23 @@ actor FormulaFiles {
         try data.write(to: url(id), options: .atomic)
     }
     func setFavorite(_ id: UUID, _ favorite: Bool) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var saved = readIndex()
         saved.favorites.removeAll { $0 == id }
         if favorite { saved.favorites.append(id) }
+        try write(saved)
+    }
+    func setHiddenBuiltIn(_ id: UUID, _ hidden: Bool) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var saved = readIndex()
+        saved.hiddenBuiltIns.removeAll { $0 == id }
+        if hidden { saved.hiddenBuiltIns.append(id) }
+        try write(saved)
+    }
+    func restoreBuiltIns() throws {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        var saved = readIndex()
+        saved.hiddenBuiltIns.removeAll()
         try write(saved)
     }
     func reorder(_ ids: [UUID]) throws {
@@ -215,6 +281,7 @@ nonisolated struct FormulaFile: Transferable, Sendable {
     }
     let name: String
     let source: URL
+    var inlineData: Data? = nil
     var luts: [Carried] = []
 
     static var transferRepresentation: some TransferRepresentation {
@@ -224,7 +291,7 @@ nonisolated struct FormulaFile: Transferable, Sendable {
     }
     /// A copy named after the formula, in a folder of its own so the name is never altered.
     func export() throws -> URL {
-        var data = try Data(contentsOf: source)
+        var data = try inlineData ?? Data(contentsOf: source)
         if !luts.isEmpty {
             data = try Formula.attaching(
                 data, luts: luts.compactMap { lut in (try? Data(contentsOf: lut.url)).map { (lut.name, $0) } })
@@ -248,6 +315,9 @@ extension FormulaLibrary {
                 .init(name: $0.name, url: luts.directory.appendingPathComponent($0.id).appendingPathExtension("cube"))
             }
         }
-        return FormulaFile(name: formula.name, source: fileURL(formula.id), luts: carried)
+        return FormulaFile(
+            name: formula.name, source: fileURL(formula.id),
+            inlineData: BuiltInFormulae.isBuiltIn(formula.id) ? try? formula.data() : nil,
+            luts: carried)
     }
 }

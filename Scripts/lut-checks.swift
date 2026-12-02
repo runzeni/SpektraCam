@@ -201,6 +201,15 @@ private func densityImage(_ values: [SIMD3<Float>]) throws -> CGImage {
         precondition(library!.items.isEmpty)
         let after = try Data(contentsOf: file)
         precondition(after == identityData, "LUT management changed the external file")
+        var lutEffectsRecipe = EditRecipe()
+        lutEffectsRecipe.look.mode = .lut
+        let defaultHalation = lutEffectsRecipe.number("film_render.halation.halation_strength[0]")
+        let c200 = FilmStock.films.first { $0.id == "fujifilm_c200" }!
+        lutEffectsRecipe.selectLUTEffectsStock(c200)
+        precondition(lutEffectsRecipe.lutEffectsStockID == "fujifilm_c200")
+        precondition(
+            lutEffectsRecipe.number("film_render.halation.halation_strength[0]") != defaultHalation,
+            "Selecting a LUT effects stock must update effects defaults")
         let files = CommandLine.arguments.dropFirst().prefix(2).map { URL(fileURLWithPath: $0) }
         if files.count == 2 {
             let real = try files.map {

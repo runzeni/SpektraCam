@@ -4,7 +4,8 @@ private struct Fixture: Decodable { let width: Int,height: Int,input: [[Double]]
 @main struct PipelineChecks {
     static func main() throws {
         let root=URL(fileURLWithPath:CommandLine.arguments[1])
-        let fixture=try JSONDecoder().decode(Fixture.self,from:Data(contentsOf:root.appending(path:"Reference/Fixtures/color-pipeline.json")))
+        let fixtures=ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appending(path:"Reference/Fixtures")
+        let fixture=try JSONDecoder().decode(Fixture.self,from:Data(contentsOf:fixtures.appending(path:"color-pipeline.json")))
         let library=try ModelLibrary(directory:root.appending(path:"SpektraCam/Resources/ModelData"))
         let input=fixture.input.map(ModelLibrary.vector)
         var maximum=0.0,count=0

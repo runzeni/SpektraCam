@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 struct ExportPanel: View {
@@ -22,7 +25,7 @@ struct ExportPanel: View {
         _original = State(initialValue: OriginalPhotoExporter(source: originalURL, sourceFilename: sourceFilename))
     }
     @Environment(\.dismiss) private var dismiss
-    @State private var format = PhotoExporter.Format.jpeg
+    @AppStorage(PhotoExporter.formatStorageKey) private var format = PhotoExporter.Format.jpeg
     @State private var exportsOriginal = false
     /// The last size chosen is kept for the next export.
     @AppStorage("export.size") private var storedSize = PhotoExporter.Size.original.rawValue
@@ -35,7 +38,7 @@ struct ExportPanel: View {
         session?.recipe.printedLayout.map { $0.paper != .asImage } ?? false
     }
     @State private var expected = ""
-    @State private var quality = 1.0
+    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = 1.0
     @State private var detent = PresentationDetent.fraction(0.84)
     @State private var retry = 0
     @State private var url: URL?
@@ -200,7 +203,10 @@ struct ExportPanel: View {
         Task {
             do {
                 try await PhotoLibraryWriter.save(url)
-                if self.url == url { saved = true }
+                if self.url == url {
+                    saved = true
+                    Haptics.notification(.success)
+                }
             } catch { saveFailure = error.localizedDescription }
             saving = false
         }

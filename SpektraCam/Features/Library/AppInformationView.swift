@@ -20,7 +20,20 @@ struct AppInformationView: View {
     @AppStorage(EditorDefaults.halationKey) private var defaultHalation = true
     @AppStorage(EditorDefaults.grainKey) private var defaultGrain = true
     @AppStorage(EditorDefaults.monochromeGrainKey) private var defaultMonochromeGrain = false
+    @AppStorage(EditorDefaults.meteringKey) private var defaultMetering = EditRecipe.MeteringMode.asShot.rawValue
+    @AppStorage(EditorDefaults.filmKey) private var defaultFilm = EditorDefaults.fallbackFilmID
+    @AppStorage(EditorDefaults.printKey) private var defaultPrint = EditorDefaults.fallbackPrintID
+    @AppStorage(EditorDefaults.lutEffectsKey) private var defaultLUTEffects = EditorDefaults.fallbackLUTEffectsID
+    @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @AppStorage(CameraModel.rememberFlashKey) private var rememberFlash = false
+    @AppStorage(CameraModel.gridKey) private var showCameraGrid = true
+    @AppStorage(CameraEZSettings.applyDarkroomKey) private var ezApplyDarkroom = true
+    @AppStorage(CameraEZSettings.storageKey) private var ezStorage = CameraEZSettings.Storage.keepInLibrary.rawValue
+    @AppStorage(CameraEZSettings.qualityKey) private var ezQuality = CameraEZSettings.ExportQuality.full.rawValue
+    @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
+    @AppStorage(PhotoExporter.formatStorageKey) private var defaultExportFormat = PhotoExporter.Format.jpeg.rawValue
+    @AppStorage(PhotoExporter.qualityStorageKey) private var defaultExportQuality = 1.0
+    @AppStorage(PhotoExporter.namingStorageKey) private var defaultExportNaming = PhotoExporter.ExportNamingMode.spektraCam.rawValue
     @Environment(\.appAccent) private var accent
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -43,7 +56,7 @@ struct AppInformationView: View {
                     Text(
                         String(
                             localized: "about.free_and_open_source",
-                            defaultValue: "Free and open source. All editing features are free."))
+                            defaultValue: "Free and open source."))
                     LabeledContent(
                         String(localized: "about.version", defaultValue: "Version"), value: version)
                 }
@@ -79,7 +92,7 @@ struct AppInformationView: View {
                         }
                     }
                 }
-                Section(String(localized: "about.settings", defaultValue: "Settings")) {
+                Section(String(localized: "about.system", defaultValue: "System")) {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     } label: {
@@ -94,6 +107,18 @@ struct AppInformationView: View {
                             defaultValue: "Change the app language in Settings."))
                     AccentPicker()
                     Toggle(
+                        String(localized: "about.haptics", defaultValue: "Haptic feedback"),
+                        isOn: $hapticsEnabled
+                    )
+                    .accessibilityIdentifier("about.haptics")
+                }
+                Section(String(localized: "camera.camera", defaultValue: "Camera")) {
+                    Toggle(
+                        String(localized: "about.camera_grid", defaultValue: "Viewfinder grid"),
+                        isOn: $showCameraGrid
+                    )
+                    .accessibilityIdentifier("about.cameraGrid")
+                    Toggle(
                         String(localized: "about.remember_flash", defaultValue: "Remember flash status"),
                         isOn: $rememberFlash
                     )
@@ -101,6 +126,124 @@ struct AppInformationView: View {
                     .onChange(of: rememberFlash) { _, enabled in
                         if !enabled { UserDefaults.standard.removeObject(forKey: "camera.flashOn") }
                     }
+                    Toggle(
+                        String(localized: "camera.ez.apply_darkroom", defaultValue: "EZ · Apply Darkroom"),
+                        isOn: $ezApplyDarkroom
+                    )
+                    .accessibilityIdentifier("about.ezApplyDarkroom")
+                    Picker(
+                        String(localized: "camera.ez.storage", defaultValue: "EZ Storage"),
+                        selection: $ezStorage
+                    ) {
+                        ForEach(CameraEZSettings.Storage.allCases) { item in
+                            Text(item.title).tag(item.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.ezStorage")
+                    Picker(
+                        String(localized: "camera.ez.quality", defaultValue: "EZ Export Quality"),
+                        selection: $ezQuality
+                    ) {
+                        ForEach(CameraEZSettings.ExportQuality.allCases) { item in
+                            Text(item.title).tag(item.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.ezQuality")
+                }
+                Section(String(localized: "about.new_edit_defaults", defaultValue: "Editing defaults")) {
+                    Picker(
+                        String(localized: "about.default_film", defaultValue: "Default film"),
+                        selection: $defaultFilm
+                    ) {
+                        ForEach(FilmStock.films) { stock in
+                            Text(stock.name).tag(stock.id)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.defaultFilm")
+                    Picker(
+                        String(localized: "about.default_print", defaultValue: "Default print"),
+                        selection: $defaultPrint
+                    ) {
+                        ForEach(FilmStock.prints) { stock in
+                            Text(stock.name).tag(stock.id)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.defaultPrint")
+                    Picker(
+                        String(localized: "lut.effects_preset", defaultValue: "Effects Preset"),
+                        selection: $defaultLUTEffects
+                    ) {
+                        ForEach(FilmStock.films) { stock in
+                            Text(stock.name).tag(stock.id)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.defaultLUTEffects")
+                    Picker(
+                        String(localized: "adjust.metering", defaultValue: "Metering"),
+                        selection: $defaultMetering
+                    ) {
+                        Text(EditRecipe.MeteringMode.asShot.title)
+                            .tag(EditRecipe.MeteringMode.asShot.rawValue)
+                        Divider()
+                        ForEach(EditRecipe.MeteringMode.autoMethods) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.defaultMetering")
+                    Toggle(String(localized: "effects.halation", defaultValue: "Halation"), isOn: $defaultHalation)
+                        .accessibilityIdentifier("about.defaultHalation")
+                    Toggle(String(localized: "effects.grain", defaultValue: "Grain"), isOn: $defaultGrain)
+                        .accessibilityIdentifier("about.defaultGrain")
+                    Toggle(String(localized: "effects.b_w_grain", defaultValue: "B&W Grain"), isOn: $defaultMonochromeGrain)
+                        .accessibilityIdentifier("about.defaultMonochromeGrain")
+                    Toggle(
+                        String(localized: "about.compare_uses_crop", defaultValue: "Before/After uses crop"),
+                        isOn: $compareUsesCrop
+                    )
+                    .accessibilityIdentifier("about.compareUsesCrop")
+                }
+                Section(String(localized: "common.export", defaultValue: "Export")) {
+                    Picker(
+                        String(localized: "export.format", defaultValue: "Format"),
+                        selection: $defaultExportFormat
+                    ) {
+                        ForEach(PhotoExporter.Format.allCases) { format in
+                            Text(format.rawValue).tag(format.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.exportFormat")
+                    if defaultExportFormat == PhotoExporter.Format.jpeg.rawValue {
+                        Picker(
+                            String(localized: "export.quality", defaultValue: "Quality"),
+                            selection: $defaultExportQuality
+                        ) {
+                            Text(verbatim: "100%").tag(1.0)
+                            Text(verbatim: "95%").tag(0.95)
+                            Text(verbatim: "90%").tag(0.9)
+                            Text(verbatim: "80%").tag(0.8)
+                        }
+                        .id(accent)
+                        .accessibilityIdentifier("about.exportQuality")
+                    }
+                    Picker(
+                        String(localized: "about.export_naming", defaultValue: "File naming"),
+                        selection: $defaultExportNaming
+                    ) {
+                        ForEach(PhotoExporter.ExportNamingMode.allCases) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.exportNaming")
+                }
+                Section(String(localized: "about.performance", defaultValue: "Performance")) {
                     previewPicker(
                         String(localized: "about.library_preview", defaultValue: "Library preview"),
                         selection: $libraryMaximum, identifier: "about.libraryPreview")
@@ -110,7 +253,7 @@ struct AppInformationView: View {
                     footnote(
                         String(
                             localized: "about.preview_quality_note",
-                            defaultValue: "Preview only; exports use the original."
+                            defaultValue: "Previews stay capped; exports use full resolution."
                         ))
                     Picker(
                         String(
@@ -140,16 +283,8 @@ struct AppInformationView: View {
                         String(
                             localized: "about.render_precision_note",
                             defaultValue:
-                                "Automatic uses 16-bit float during live adjustments for responsive previews, and 32-bit float for settled RAW/deep-color previews and exports on capable devices."
+                                "Automatic uses 16-bit for live edits and 32-bit for settled previews and exports."
                         ))
-                }
-                Section(String(localized: "about.new_edit_defaults", defaultValue: "New edit defaults")) {
-                    Toggle(String(localized: "effects.halation", defaultValue: "Halation"), isOn: $defaultHalation)
-                        .accessibilityIdentifier("about.defaultHalation")
-                    Toggle(String(localized: "effects.grain", defaultValue: "Grain"), isOn: $defaultGrain)
-                        .accessibilityIdentifier("about.defaultGrain")
-                    Toggle(String(localized: "effects.b_w_grain", defaultValue: "B&W Grain"), isOn: $defaultMonochromeGrain)
-                        .accessibilityIdentifier("about.defaultMonochromeGrain")
                 }
                 Section(String(localized: "about.authors", defaultValue: "Authors")) {
                     Link(
@@ -168,8 +303,7 @@ struct AppInformationView: View {
                     footnote(
                         String(
                             localized: "about.privacy_summary",
-                            defaultValue:
-                                "Photos, edits, formulae and LUTs stay on this device."))
+                            defaultValue: "All photos and edits stay on device."))
                     Link(
                         String(localized: "about.privacy_policy", defaultValue: "Privacy Policy"),
                         destination: AppLinks.privacy
@@ -188,7 +322,7 @@ struct AppInformationView: View {
                         String(
                             localized: "about.simulation_disclaimer",
                             defaultValue:
-                                "Film and print profiles are approximate simulations from spektrafilm based on published data, independent of any manufacturer."
+                                "Simulations are approximate and independent of any manufacturer."
                         ))
                 }
             }

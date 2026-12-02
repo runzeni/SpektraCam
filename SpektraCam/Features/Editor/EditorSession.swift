@@ -8,12 +8,16 @@ import OSLog
     let id = UUID()
     let photo: ImportedPhoto
     let sourceFilename: String?
+    let photoCaptureDate: Date?
+    let photoMetadata: PhotoMetadata?
     let luts: LUTLibrary?
     @ObservationIgnored private let uneditedRecipe: EditRecipe
     var recipe: EditRecipe { didSet { luts?.protect(id, ids: usedLUTIdentifiers) } }
     var geometryImage: UIImage
+    var croppedOriginalImage: UIImage
     var histogram = PhotoHistogram.empty
     var originalHistogram = PhotoHistogram.empty
+    var croppedOriginalHistogram = PhotoHistogram.empty
     @ObservationIgnored private var filmHistogram = PhotoHistogram.empty
     var displayImage: UIImage
     var isRendering = false
@@ -50,9 +54,14 @@ import OSLog
     }
     private var renderedGeometry = ImageGeometry()
     private var renderedCrop = CropSelection.fullImage
+    private var renderedOriginalGeometry = ImageGeometry()
+    private var renderedOriginalCrop = CropSelection.fullImage
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var renderRevision: UInt64 = 0
     @ObservationIgnored private var renderEpoch = UUID()
+    @ObservationIgnored private var originalRenderTask: Task<Void, Never>?
+    @ObservationIgnored private var originalRenderRevision: UInt64 = 0
+    @ObservationIgnored private var originalRenderEpoch = UUID()
     private var undoStack: [EditRecipe] = []
     private var redoStack: [EditRecipe] = []
     private var lastChange = Date.distantPast
@@ -70,10 +79,13 @@ import OSLog
 
     init(
         photo: ImportedPhoto, recipe restored: EditRecipe? = nil, luts: LUTLibrary? = nil,
-        resources: FilmRenderResources? = nil, sourceFilename: String? = nil
+        resources: FilmRenderResources? = nil, sourceFilename: String? = nil,
+        captureDate: Date? = nil, metadata: PhotoMetadata? = nil
     ) {
         self.photo = photo
         self.sourceFilename = sourceFilename
+        self.photoCaptureDate = captureDate ?? photo.metadata.capturedAt
+        self.photoMetadata = metadata ?? photo.metadata
         self.luts = luts
         let prefersDeep = photo.sourceDescription?.prefersDeepPipeline ?? (photo.preview.bitsPerComponent > 10)
         self.sourcePrefersDeep = prefersDeep
@@ -84,9 +96,13 @@ import OSLog
             source: photo.preview, directory: Bundle.main.resourceURL!, data: photo.data,
             temperature: photo.rawTemperature, lutDirectory: luts?.directory,
             resources: resources, sourceType: photo.sourceType,
-            description: photo.sourceDescription, sourceFilename: sourceFilename
+            description: photo.sourceDescription, sourceFilename: sourceFilename,
+            captureDate: captureDate ?? photo.metadata.capturedAt,
+            metadata: metadata ?? photo.metadata
         )
-        let original = EditorDefaults.originalRecipe(temperature: nil)
+        let original = EditorDefaults.originalRecipe(
+            temperature: nil,
+            hasExposureCalibration: photo.sourceDescription?.hasExposureCalibration ?? true)
         uneditedRecipe = original
         var initial = restored ?? original
         if let rawTemp = photo.rawTemperature, let savedTemp = initial.temperature,
@@ -101,6 +117,7 @@ import OSLog
             || (initial.filmEdgeLayout.map { !$0.distress.isUntouchedDefaultLab } ?? false)
         let initialPreview = UIImage(cgImage: photo.preview)
         geometryImage = initialPreview
+        croppedOriginalImage = initialPreview
         displayImage = initialPreview
         if !initial.look.enabled, initial.source == EditRecipe.Source(), initial.tone.isIdentity,
             max(photo.preview.width, photo.preview.height)
@@ -515,6 +532,7 @@ import OSLog
     /// One render in flight and one latest desired state. Completed frames remain visible
     /// during a drag; a continuous stream of slider events never postpones rendering.
     func renderGeometry() {
+        renderOriginalGeometryIfNeeded()
         renderRevision &+= 1
         let geometry = recipe.geometry
         let crop = recipe.crop
@@ -573,6 +591,50 @@ import OSLog
         }
     }
 
+    private func renderOriginalGeometryIfNeeded() {
+        let geometry = recipe.geometry
+        let crop = recipe.crop
+        guard geometry != renderedOriginalGeometry || crop.normalizedRect != renderedOriginalCrop else {
+            return
+        }
+        originalRenderRevision &+= 1
+        if geometry.isIdentity && crop.normalizedRect == CropSelection.fullImage {
+            originalRenderTask?.cancel()
+            originalRenderTask = nil
+            originalRenderEpoch = UUID()
+            croppedOriginalImage = UIImage(cgImage: photo.preview)
+            croppedOriginalHistogram = originalHistogram
+            renderedOriginalGeometry = geometry
+            renderedOriginalCrop = crop.normalizedRect
+            return
+        }
+        guard originalRenderTask == nil else { return }
+        let epoch = UUID()
+        originalRenderEpoch = epoch
+        let preview = photo.preview
+        originalRenderTask = Task {
+            while !Task.isCancelled {
+                let revision = originalRenderRevision
+                let geometry = recipe.geometry
+                let crop = recipe.crop
+                let frame = await GeometryWorker.original.render(
+                    preview, geometry: geometry, crop: crop)
+                guard !Task.isCancelled, originalRenderEpoch == epoch else { return }
+                if let frame {
+                    croppedOriginalImage = UIImage(cgImage: frame.display)
+                    croppedOriginalHistogram = frame.histogram
+                    renderedOriginalGeometry = geometry
+                    renderedOriginalCrop = crop.normalizedRect
+                }
+                if revision == originalRenderRevision {
+                    originalRenderTask = nil
+                    return
+                }
+                await Task.yield()
+            }
+        }
+    }
+
     func resumeRendering() {
         // Saved edits need the same quick first frame as a new adjustment. This also
         // prepares the interactive cache before a user touches the first slider.
@@ -581,6 +643,9 @@ import OSLog
         Task {
             let stats = await HistogramWorker.shared.make(source)
             originalHistogram = stats
+            if recipe.geometry.isIdentity && recipe.crop.normalizedRect == CropSelection.fullImage {
+                croppedOriginalHistogram = stats
+            }
             if !recipe.look.enabled, recipe.source == EditRecipe.Source(), recipe.tone.isIdentity,
                 filmSource === source
             {
@@ -595,6 +660,8 @@ import OSLog
             || recipe.crop.normalizedRect != renderedCrop
         {
             renderGeometry()
+        } else {
+            renderOriginalGeometryIfNeeded()
         }
     }
     private func scheduleRefinement() {
@@ -729,9 +796,16 @@ import OSLog
         renderTask?.cancel()
         renderTask = nil
         renderEpoch = UUID()
+        originalRenderTask?.cancel()
+        originalRenderTask = nil
+        originalRenderEpoch = UUID()
         isRendering = false
         let source = filmSource
-        Task { await GeometryWorker.shared.discard(source) }
+        let original = photo.preview
+        Task {
+            await GeometryWorker.shared.discard(source)
+            await GeometryWorker.original.discard(original)
+        }
         Task { await filmRenderer.releasePreviewCaches() }
     }
 }
@@ -740,6 +814,7 @@ import OSLog
 private actor GeometryWorker {
     struct Frame: Sendable { let geometry: CGImage, display: CGImage, histogram: PhotoHistogram }
     static let shared = GeometryWorker()
+    static let original = GeometryWorker()
     private var cachedSource: CGImage?
     private var cachedGeometry: ImageGeometry?
     private var cachedImage: CGImage?

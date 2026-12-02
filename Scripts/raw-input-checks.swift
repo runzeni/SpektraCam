@@ -56,7 +56,6 @@ import UniformTypeIdentifiers
                 let raw = CIRAWFilter(imageData: data, identifierHint: nil)!
                 raw.scaleFactor = Float(
                     min(1, 1080 / max(raw.nativeSize.width, raw.nativeSize.height)))
-                raw.neutralTemperature = Float(photo.rawTemperature!)
                 var lutRecipe = EditRecipe()
                 lutRecipe.look.mode = .lut
                 lutRecipe.temperature = photo.rawTemperature
@@ -87,6 +86,56 @@ import UniformTypeIdentifiers
                 let warm = try SourceImageRenderer.prepare(
                     data: data, fallback: photo.preview, recipe: recipe, maximum: 1080)
                 precondition(warm.pixels != initial.pixels, "RAW Kelvin did not affect pixels")
+
+                // As Shot exposure preserves native RAW baselineExposure & ProfileGainTableMap (localToneMapAmount),
+                // while metered exposure zeroes both, and toggling back reproduces exact linear means.
+                if let description = PhotoSource.describe(data) {
+                    precondition(description.hasExposureCalibration, "Expected RAW to report exposure calibration")
+                }
+                if abs(raw.baselineExposure) > 0.02 || raw.localToneMapAmount > 0.01 {
+                    var asShotRecipe = EditRecipe()
+                    asShotRecipe.temperature = photo.rawTemperature
+                    asShotRecipe.flags["camera.auto_exposure"] = false
+                    var meteredRecipe = EditRecipe()
+                    meteredRecipe.temperature = photo.rawTemperature
+                    meteredRecipe.flags["camera.auto_exposure"] = true
+                    let meteredFirst = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: meteredRecipe, maximum: 1080)
+                    let asShotPrepared = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: asShotRecipe, maximum: 1080)
+                    let meteredAgain = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: meteredRecipe, maximum: 1080)
+                    let meanMetered = meteredFirst.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(meteredFirst.pixels.count)
+                    let meanAsShot = asShotPrepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(asShotPrepared.pixels.count)
+                    if raw.localToneMapAmount > 0.01 {
+                        if raw.baselineExposure >= 0 {
+                            precondition(
+                                meanAsShot > meanMetered * 1.05,
+                                "GainTableMap As-Shot should preserve calibrated brightness over metered: \(meanAsShot) vs \(meanMetered)")
+                        } else {
+                            precondition(
+                                abs(meanAsShot - meanMetered) > 0.01,
+                                "GainTableMap As-Shot should preserve negative baseline attenuation: \(meanAsShot) vs \(meanMetered)")
+                        }
+                        var asShotPlus1 = asShotRecipe
+                        asShotPlus1.source.exposureEV = 1
+                        let plus1Prepared = try SourceImageRenderer.prepare(
+                            data: data, fallback: photo.preview, recipe: asShotPlus1, maximum: 1080)
+                        let meanPlus1 = plus1Prepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(plus1Prepared.pixels.count)
+                        let evRatio = meanPlus1 / max(meanAsShot, 1e-9)
+                        precondition(
+                            evRatio > 1.75 && evRatio < 2.25,
+                            "As-Shot +1 EV linearity mismatch on GainTableMap RAW: \(evRatio)")
+                    } else {
+                        let expectedRatio = pow(2.0, Double(raw.baselineExposure))
+                        precondition(
+                            abs((meanAsShot / max(meanMetered, 1e-9)) - expectedRatio) < 0.05,
+                            "As-shot baseline EV ratio mismatch: \(meanAsShot / max(meanMetered, 1e-9)) vs \(expectedRatio)")
+                    }
+                    precondition(
+                        meteredAgain.pixels == meteredFirst.pixels,
+                        "Toggling As Shot on cached RAW decoder mutated subsequent metered output")
+                }
             }
             let type =
                 CGImageSourceGetType(CGImageSourceCreateWithData(data as CFData, nil)!)! as String

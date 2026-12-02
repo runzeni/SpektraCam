@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-import dataclasses,json,os,pathlib,sys
-ROOT=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('NUMBA_NUM_THREADS','4')
+import os,dataclasses,json,os,pathlib,sys
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES));sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('NUMBA_NUM_THREADS','4')
 import numpy as np
 from spektrafilm.runtime.params_schema import DiffusionFilterParams
 from spektrafilm.model import diffusion
@@ -21,5 +24,5 @@ for family in diffusion.DIFFUSION_FILTER_FAMILIES:
    psf=diffusion.diffusion_filter_psf((2*radius+1,2*radius+1),family=family,spatial_scale=p.spatial_scale,pixel_size_um=pitch,halo_warmth=p.halo_warmth,overrides=overrides)
    output=diffusion.apply_diffusion_filter_um(image,p,pitch)
    cases.append(dict(width=w,height=h,pitch=pitch,radius=radius,parameters=dataclasses.asdict(p),input=image.reshape(-1,3).tolist(),kernel=psf.reshape(-1,3).tolist(),expected=output.reshape(-1,3).tolist()))
-(ROOT/'Reference/Fixtures/diffusion-stages.json').write_text(json.dumps(dict(cases=cases,strengths=strengths),allow_nan=False,separators=(',',':'))+'\n')
+(FIXTURES/'diffusion-stages.json').write_text(json.dumps(dict(cases=cases,strengths=strengths),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported',len(cases),'diffusion PSF/convolution cases and',len(strengths),'strength cases')

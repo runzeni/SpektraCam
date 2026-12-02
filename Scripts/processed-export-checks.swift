@@ -73,7 +73,9 @@ import ImageIO
                 "PASS: cropped S export with tone, B&W and monochrome grain",
                 URL(fileURLWithPath: path).lastPathComponent, smaller.1, smaller.2)
         }
-        let out = root.appendingPathComponent("Reference/results/processed-export.json")
+        let results = ProcessInfo.processInfo.environment["SPEKTRACAM_RESULTS"].map(URL.init(fileURLWithPath:)) ?? URL(fileURLWithPath: "/private/tmp/spektrafilm-build/results")
+        try FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
+        let out = results.appendingPathComponent("processed-export.json")
         try JSONSerialization.data(withJSONObject: reports, options: [.prettyPrinted, .sortedKeys]).write(
             to: out)
     }

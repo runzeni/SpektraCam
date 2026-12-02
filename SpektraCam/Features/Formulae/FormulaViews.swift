@@ -1,5 +1,8 @@
 import PhotosUI
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 extension Formula {
@@ -66,7 +69,7 @@ struct FormulaStrip: View {
                     saveButton
                 }
             }
-            if library.formulae.items.isEmpty {
+            if library.formulae.allItems.isEmpty {
                 Text(
                     String(
                         localized: "formula.strip_hint",
@@ -77,7 +80,7 @@ struct FormulaStrip: View {
             } else {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 10) {
-                        ForEach(library.formulae.ordered) { formula in
+                        ForEach(library.formulae.allOrdered) { formula in
                             let problem = formula.problem(luts: library.luts)
                             formulaButton(formula, problem: problem)
                                 .disabled(problem != nil)
@@ -244,6 +247,7 @@ struct SaveFormulaSheet: View {
                     Formula(
                         name: name, note: note, parts: chosen, from: recipe, luts: references,
                         neutralTemperature: neutralTemperature))
+                Haptics.notification(.success)
                 dismiss()
             } catch { failure = error.localizedDescription }
             saving = false
@@ -335,72 +339,42 @@ struct FormulaLibraryView: View {
     @State private var note = ""
     @State private var importer = FormulaImportController()
     private var formulae: FormulaLibrary { library.formulae }
-    private var matches: [Formula] {
+    private var userMatches: [Formula] {
         formulae.items.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+    }
+    private var builtInMatches: [Formula] {
+        formulae.builtInItems.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {
         List(selection: $selection) {
-            ForEach(matches) { formula in
-                if editing {
-                    row(formula).tag(formula.id)
-                } else {
-                    let favorite = formulae.favorites.contains(formula.id)
-                    // A selectable list takes a tap as a selection, so the row pushes its page itself.
-                    Button {
-                        path.append(formula.id)
-                    } label: {
-                        HStack {
-                            row(formula)
-                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary).accessibilityHidden(true)
-                        }
+            if !userMatches.isEmpty {
+                Section(
+                    builtInMatches.isEmpty
+                        ? ""
+                        : String(localized: "formula.section.mine", defaultValue: "My Formulae")
+                ) {
+                    ForEach(userMatches) { formula in
+                        formulaRow(formula, builtIn: false)
                     }
-                    .foregroundStyle(.primary).accessibilityIdentifier("formula.row." + formula.name)
-                    .contextMenu {
-                        ShareLink(
-                            item: formulae.file(formula),
-                            preview: SharePreview(formula.name, image: Image(systemName: "flask"))
-                        ) {
-                            Label(
-                                String(localized: "export.share", defaultValue: "Share"),
-                                systemImage: "square.and.arrow.up")
-                        }
-                        Button(String(localized: "lut.rename", defaultValue: "Rename"), systemImage: "pencil") {
-                            rename(formula)
-                        }
-                        Button(
-                            String(localized: "formula.duplicate", defaultValue: "Duplicate"),
-                            systemImage: "plus.square.on.square"
-                        ) {
-                            run {
-                                try await formulae.duplicate(
-                                    formula.id,
-                                    name: String(
-                                        String(
-                                            localized: "formula.duplicate_name",
-                                            defaultValue: "\(formula.name) copy"
-                                        ).prefix(80)))
-                            }
-                        }
-                        favoriteButton(formula, favorite)
+                    .onMove { offsets, destination in
+                        guard search.isEmpty, !working else { return }
+                        run { try await formulae.move(from: offsets, to: destination) }
                     }
-                    .swipeActions(edge: .trailing) {
-                        Button(String(localized: "lut.rename", defaultValue: "Rename")) { rename(formula) }
-                            .tint(.gray)
-                    }
-                    .swipeActions(edge: .leading) { favoriteButton(formula, favorite).tint(.yellow) }
+                    .moveDisabled(!search.isEmpty || working)
                 }
             }
-            .onMove { offsets, destination in
-                guard search.isEmpty, !working else { return }
-                run { try await formulae.move(from: offsets, to: destination) }
+            if !builtInMatches.isEmpty {
+                Section(String(localized: "formula.section.built_in", defaultValue: "Built-in")) {
+                    ForEach(builtInMatches) { formula in
+                        formulaRow(formula, builtIn: true)
+                    }
+                }
             }
-            .moveDisabled(!search.isEmpty || working)
         }
         .environment(\.editMode, .constant(editing ? .active : .inactive))
         .overlay {
-            if formulae.items.isEmpty {
+            if formulae.allItems.isEmpty {
                 ContentUnavailableView(
                     String(localized: "formula.empty", defaultValue: "No Formulae"),
                     systemImage: "flask",
@@ -427,6 +401,15 @@ struct FormulaLibraryView: View {
                 // A formula arrives as its file, as a card's code in a picture, or as a link.
                 Menu {
                     FormulaImportMenuItems(controller: $importer, identifierPrefix: "formula")
+                    if !formulae.hiddenBuiltInIDs.isEmpty {
+                        Divider()
+                        Button(
+                            String(localized: "formula.restore_built_ins", defaultValue: "Restore Built-ins"),
+                            systemImage: "arrow.counterclockwise"
+                        ) {
+                            run { try await formulae.restoreBuiltIns() }
+                        }
+                    }
                 } label: {
                     Label(String(localized: "common.import", defaultValue: "Import"), systemImage: "plus")
                 }
@@ -468,7 +451,7 @@ struct FormulaLibraryView: View {
                     Text(
                         String(
                             localized: "formula.delete_message",
-                            defaultValue: "Photos already developed with them keep their edits."))
+                            defaultValue: "Existing photo edits stay unchanged."))
                 }
             }
         }
@@ -495,6 +478,75 @@ struct FormulaLibraryView: View {
         }
         .failureAlert(String(localized: "formula.formulae", defaultValue: "Formulae"), message: $failure)
     }
+    @ViewBuilder private func formulaRow(_ formula: Formula, builtIn: Bool) -> some View {
+        if editing && !builtIn {
+            row(formula).tag(formula.id)
+        } else {
+            let favorite = formulae.favorites.contains(formula.id)
+            Button {
+                path.append(formula.id)
+            } label: {
+                HStack {
+                    row(formula)
+                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(.primary).accessibilityIdentifier("formula.row." + formula.name)
+            .contextMenu {
+                ShareLink(
+                    item: formulae.file(formula),
+                    preview: SharePreview(formula.name, image: Image(systemName: "flask"))
+                ) {
+                    Label(
+                        String(localized: "export.share", defaultValue: "Share"),
+                        systemImage: "square.and.arrow.up")
+                }
+                if !builtIn {
+                    Button(String(localized: "lut.rename", defaultValue: "Rename"), systemImage: "pencil") {
+                        rename(formula)
+                    }
+                }
+                Button(
+                    String(localized: "formula.duplicate", defaultValue: "Duplicate"),
+                    systemImage: "plus.square.on.square"
+                ) {
+                    run {
+                        try await formulae.duplicate(
+                            formula.id,
+                            name: String(
+                                String(
+                                    localized: "formula.duplicate_name",
+                                    defaultValue: "\(formula.name) copy"
+                                ).prefix(80)))
+                    }
+                }
+                favoriteButton(formula, favorite)
+                if builtIn {
+                    Button(
+                        String(localized: "formula.hide", defaultValue: "Hide"),
+                        systemImage: "eye.slash",
+                        role: .destructive
+                    ) {
+                        run { try await formulae.setHiddenBuiltIn(formula.id, true) }
+                    }
+                }
+            }
+            .swipeActions(edge: .trailing) {
+                if builtIn {
+                    Button(String(localized: "formula.hide", defaultValue: "Hide")) {
+                        run { try await formulae.setHiddenBuiltIn(formula.id, true) }
+                    }
+                    .tint(.gray)
+                } else {
+                    Button(String(localized: "lut.rename", defaultValue: "Rename")) { rename(formula) }
+                        .tint(.gray)
+                }
+            }
+            .swipeActions(edge: .leading) { favoriteButton(formula, favorite).tint(.yellow) }
+        }
+    }
+
     private func row(_ formula: Formula) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {

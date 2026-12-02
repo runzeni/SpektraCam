@@ -20,7 +20,7 @@ nonisolated struct ImageGeometry: Codable, Equatable, Sendable {
     }
     /// Where a point of the source lands after the quarter turns and mirrors. Unit
     /// coordinates with the origin at the top left; straightening is not represented.
-    private func oriented(_ p: CGPoint) -> CGPoint {
+    func oriented(_ p: CGPoint) -> CGPoint {
         var q: CGPoint
         switch ((quarterTurns % 4) + 4) % 4 {
         case 1: q = CGPoint(x: p.y, y: 1 - p.x)
@@ -32,7 +32,7 @@ nonisolated struct ImageGeometry: Codable, Equatable, Sendable {
         if flippedVertically { q.y = 1 - q.y }
         return q
     }
-    private func unoriented(_ p: CGPoint) -> CGPoint {
+    func unoriented(_ p: CGPoint) -> CGPoint {
         var q = p
         if flippedHorizontally { q.x = 1 - q.x }
         if flippedVertically { q.y = 1 - q.y }

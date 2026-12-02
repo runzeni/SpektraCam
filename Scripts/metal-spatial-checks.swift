@@ -11,9 +11,10 @@ private struct Fixture: Decodable { let cases: [Case] }
             contentsOf: root.appendingPathComponent(
                 "SpektraCam/Resources/ModelData/Spatial.metalSource"), encoding: .utf8)
         let gpu = try MetalSpatial(source: source)
+        let fixtures = ProcessInfo.processInfo.environment["SPEKTRACAM_FIXTURES"].map(URL.init(fileURLWithPath:)) ?? root.appendingPathComponent("Reference/Fixtures")
         let fixture = try JSONDecoder().decode(
             Fixture.self,
-            from: Data(contentsOf: root.appendingPathComponent("Reference/Fixtures/spatial-stages.json")))
+            from: Data(contentsOf: fixtures.appendingPathComponent("spatial-stages.json")))
         func v(_ x: [Double]) -> SIMD3<Double> { .init(x[0], x[1], x[2]) }
         var maximum = 0.0
         var count = 0

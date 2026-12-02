@@ -217,6 +217,11 @@ struct CameraView: View {
         CameraViewfinder(model: model, landscape: true) {
             if !ready { status }
         }
+        .overlay(alignment: .topTrailing) {
+            if ready {
+                ezControl.padding(10)
+            }
+        }
         .padding(.vertical, verticalPadding)
         .overlay(alignment: .bottom) {
             importFailure
@@ -324,6 +329,13 @@ struct CameraView: View {
         CameraViewfinder(model: model, landscape: false) {
             if !ready { status }
         }
+            .overlay(alignment: .topTrailing) {
+                if ready {
+                    ezControl
+                        .rotationEffect(turn)
+                        .padding(10)
+                }
+            }
             .padding(.top, 2)
             .padding(.horizontal, 6)
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -518,6 +530,7 @@ struct CameraView: View {
 
     private var flashButton: some View {
         Button {
+            Haptics.selection()
             model.flashOn.toggle()
         } label: {
             Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash.fill")
@@ -660,6 +673,7 @@ struct CameraView: View {
                 busy: model.busy,
                 waitingForProcessing: model.isWaitingForProcessing,
                 dimsWhenDisabled: model.dimsDisabledShutter || model.held,
+                ezActive: model.ezEnabled,
                 animates: !reduceMotion)
         )
         // On hold, the shutter wakes the camera.
@@ -729,6 +743,7 @@ struct CameraView: View {
                                 defaultValue: "\(model.standardMegapixels) MP")
                         ).tag(false)
                     }
+                    .disabled(model.ezEnabled)
                 }
             } label: {
                 if let angle {
@@ -768,6 +783,79 @@ struct CameraView: View {
                 .accessibilityLabel(
                     String(localized: "camera.capture_format", defaultValue: "Format"))
         }
+    }
+
+    private var ezControl: some View {
+        Menu {
+            ForEach(model.library.formulae.allOrdered) { formula in
+                Button {
+                    model.selectEZFormula(formula)
+                } label: {
+                    HStack {
+                        Text(formula.name)
+                        if model.ezEnabled && model.ezFormula?.id == formula.id {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                .disabled(formula.problem(luts: model.library.luts) != nil)
+            }
+            Divider()
+            Button {
+                model.toggleEZDarkroom()
+            } label: {
+                Label(
+                    String(localized: "camera.ez.darkroom", defaultValue: "Apply Darkroom"),
+                    systemImage: model.ezApplyDarkroom ? "checkmark.circle.fill" : "circle"
+                )
+            }
+            if model.ezEnabled {
+                Divider()
+                Button(role: .destructive) {
+                    model.ezEnabled = false
+                    Haptics.selection()
+                } label: {
+                    Label(
+                        String(localized: "camera.ez.off", defaultValue: "Turn Off"),
+                        systemImage: "xmark.circle"
+                    )
+                }
+            }
+        } label: {
+            Group {
+                if model.ezEnabled, let formula = model.ezFormula {
+                    HStack(spacing: 5) {
+                        Image(systemName: "flask.fill")
+                            .font(.caption.weight(.semibold))
+                        Text(verbatim: formula.name)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Color.accentColor, in: .capsule)
+                } else {
+                    Image(systemName: "flask")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .adaptiveGlassCapsule(interactive: true)
+                }
+            }
+            .contentShape(.capsule)
+        }
+        .disabled(model.busy)
+        .accessibilityIdentifier("camera.ez")
+        .accessibilityLabel(
+            model.ezEnabled
+                ? String(
+                    localized: "camera.ez.active_label",
+                    defaultValue: "EZ Mode: \(model.ezFormula?.name ?? "")")
+                : String(localized: "camera.ez.label", defaultValue: "EZ Mode")
+        )
     }
 }
 
@@ -989,6 +1077,7 @@ private struct ShutterStyle: ButtonStyle {
     let busy: Bool
     var waitingForProcessing = false
     var dimsWhenDisabled = true
+    var ezActive = false
     let animates: Bool
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -996,7 +1085,7 @@ private struct ShutterStyle: ButtonStyle {
             .overlay {
                 ZStack {
                     ZStack {
-                        Circle().strokeBorder(.white, lineWidth: 4)
+                        Circle().strokeBorder(ezActive ? Color.accentColor : .white, lineWidth: 4)
                         Circle().fill(.white).padding(7)
                             .scaleEffect(configuration.isPressed ? 0.86 : 1)
                             .opacity(busy ? 0.45 : 1)

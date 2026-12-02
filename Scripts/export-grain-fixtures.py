@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Deterministic grain-stage fixtures; random sequence parity is tested statistically."""
-import json,os,pathlib,sys
+import os,json,os,pathlib,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'Reference/upstream/src'));os.environ.setdefault('NUMBA_NUM_THREADS','4')
+LOCAL=ROOT.parents[1]/'_Workspace/SpektraCam_Local'
+UPSTREAM=pathlib.Path(os.environ.get('SPEKTRACAM_UPSTREAM') or (LOCAL/'Upstream/upstream' if (LOCAL/'Upstream/upstream').is_dir() else ROOT/'Reference/upstream'))
+FIXTURES=pathlib.Path(os.environ.get('SPEKTRACAM_FIXTURES') or (LOCAL/'Fixtures' if (LOCAL/'Fixtures').is_dir() else FIXTURES))
+sys.path.insert(0,str(UPSTREAM/'src'));os.environ.setdefault('NUMBA_NUM_THREADS','4')
 import numpy as np
 from spektrafilm.profiles.io import load_profile
 from spektrafilm.model.density_curves import interp_density_cmy_layers
 from spektrafilm.model import grain
 rng=np.random.default_rng(20261031);cases=[];particles=[]
-for file in sorted((ROOT/'Reference/upstream/src/spektrafilm/data/profiles').glob('*.json')):
+for file in sorted((UPSTREAM/'src/spektrafilm/data/profiles').glob('*.json')):
  p=load_profile(file.stem)
  if p.info.stage!='filming':continue
  curves=np.asarray(p.data.density_curves);curves=curves-np.nanmin(curves,axis=0)
@@ -38,6 +41,6 @@ for maximum in [0.2,2.2,5]:
     rate=particlesCount*probability/saturation;od=maximum/particlesCount*saturation
     particles.append(dict(density=float(fraction*maximum),maximum=maximum,particles=particlesCount,uniformity=uniformity,
      rate=float(rate),scale=float(od),mean=float(rate*od),variance=float(rate*od*od)))
-out=ROOT/'Reference/Fixtures/grain-stages.json'
+out=FIXTURES/'grain-stages.json'
 out.write_text(json.dumps(dict(cases=cases,particles=particles),allow_nan=False,separators=(',',':'))+'\n')
 print('Exported',len(cases),'stock layer maps and',len(particles),'particle distribution cases')

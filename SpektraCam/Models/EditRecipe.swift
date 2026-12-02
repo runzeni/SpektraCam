@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Stable upstream parameter paths keep UI names separate from the physical model.
@@ -119,6 +120,11 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
             effectsStockID = (rawEffects == "kodak_portra_400") ? nil : rawEffects
         }
     }
+    struct AppliedFormula: Codable, Equatable, Sendable {
+        let id: UUID
+        var name: String
+        var baseDigest: String
+    }
     var look = Look()
     var tone = Tone()
     var monochromeGrain = false
@@ -136,6 +142,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
     var filmEdgeLayout: FilmEdgeLayout?
     var distress: FilmEdgeDistress?
     var dateBack: DateBackConfig?
+    var appliedFormula: AppliedFormula?
     var temperature: Double?
     var numbers: [String: Double] = [:]
     var flags: [String: Bool] = [:]
@@ -146,7 +153,8 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         case source, tone, look, monochromeGrain, mix, version, upstreamRevision, filmID, printID,
             scanFilm,
             crop,
-            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, dateBack, temperature,
+            geometry, printLayout, filmEdgeSelection, filmEdgeLayout, distress, dateBack,
+            appliedFormula, temperature,
             numbers,
             flags, choices
     }
@@ -176,6 +184,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         filmEdgeLayout = try values.decodeIfPresent(FilmEdgeLayout.self, forKey: .filmEdgeLayout)
         distress = try values.decodeIfPresent(FilmEdgeDistress.self, forKey: .distress)
         dateBack = try values.decodeIfPresent(DateBackConfig.self, forKey: .dateBack)
+        appliedFormula = try values.decodeIfPresent(AppliedFormula.self, forKey: .appliedFormula)
         temperature = try values.decodeIfPresent(Double.self, forKey: .temperature)
         numbers = try values.decodeIfPresent([String: Double].self, forKey: .numbers) ?? [:]
         flags = try values.decodeIfPresent([String: Bool].self, forKey: .flags) ?? [:]
@@ -243,6 +252,7 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         copy.filmEdgeSelection = nil
         copy.filmEdgeLayout = nil
         copy.distress = nil
+        copy.appliedFormula = nil
         if let active = activeDateBack, active.isActiveInFrame {
             copy.dateBack = active
             copy.crop = crop
@@ -254,6 +264,28 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
     }
     var activeDateBack: DateBackConfig? {
         dateBack?.enabled == true ? dateBack : nil
+    }
+    /// Stable digest representing everything a saved Formula can alter, excluding framing.
+    var formulaStateDigest: String {
+        var normalized = self
+        normalized.crop = CropSelection()
+        normalized.geometry = ImageGeometry()
+        normalized.appliedFormula = nil
+        normalized.dateBack = normalized.dateBack?.portableCopy
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(normalized) else { return "" }
+        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+    var appliedFormulaLabel: String? {
+        guard let applied = appliedFormula else { return nil }
+        let modified = applied.baseDigest != formulaStateDigest
+        return modified ? "\(applied.name) •" : applied.name
+    }
+    var withoutAppliedFormula: Self {
+        var copy = self
+        copy.appliedFormula = nil
+        return copy
     }
     var activeCleanPrintDistress: FilmEdgeDistress? {
         filmEdgeLayout == nil ? distress.flatMap { $0.hasCleanPrintEffects ? $0 : nil } : nil

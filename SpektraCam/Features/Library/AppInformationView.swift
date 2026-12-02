@@ -27,6 +27,9 @@ struct AppInformationView: View {
     @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @AppStorage(CameraModel.rememberFlashKey) private var rememberFlash = false
     @AppStorage(CameraModel.gridKey) private var showCameraGrid = true
+    @AppStorage(CameraEZSettings.applyDarkroomKey) private var ezApplyDarkroom = true
+    @AppStorage(CameraEZSettings.storageKey) private var ezStorage = CameraEZSettings.Storage.keepInLibrary.rawValue
+    @AppStorage(CameraEZSettings.qualityKey) private var ezQuality = CameraEZSettings.ExportQuality.full.rawValue
     @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
     @AppStorage(PhotoExporter.formatStorageKey) private var defaultExportFormat = PhotoExporter.Format.jpeg.rawValue
     @AppStorage(PhotoExporter.qualityStorageKey) private var defaultExportQuality = 1.0
@@ -123,6 +126,31 @@ struct AppInformationView: View {
                     .onChange(of: rememberFlash) { _, enabled in
                         if !enabled { UserDefaults.standard.removeObject(forKey: "camera.flashOn") }
                     }
+                    Toggle(
+                        String(localized: "camera.ez.apply_darkroom", defaultValue: "EZ · Apply Darkroom"),
+                        isOn: $ezApplyDarkroom
+                    )
+                    .accessibilityIdentifier("about.ezApplyDarkroom")
+                    Picker(
+                        String(localized: "camera.ez.storage", defaultValue: "EZ Storage"),
+                        selection: $ezStorage
+                    ) {
+                        ForEach(CameraEZSettings.Storage.allCases) { item in
+                            Text(item.title).tag(item.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.ezStorage")
+                    Picker(
+                        String(localized: "camera.ez.quality", defaultValue: "EZ Export Quality"),
+                        selection: $ezQuality
+                    ) {
+                        ForEach(CameraEZSettings.ExportQuality.allCases) { item in
+                            Text(item.title).tag(item.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.ezQuality")
                 }
                 Section(String(localized: "about.new_edit_defaults", defaultValue: "Editing defaults")) {
                     Picker(

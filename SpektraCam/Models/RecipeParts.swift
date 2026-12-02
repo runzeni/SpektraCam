@@ -102,6 +102,7 @@ nonisolated extension EditRecipe {
             case .filmEdgeLayout: if darkroom { result.filmEdgeLayout = source.filmEdgeLayout }
             case .distress: if darkroom { result.distress = source.distress }
             case .dateBack: if darkroom { result.dateBack = source.dateBack?.portableCopy }
+            case .appliedFormula: if look { result.appliedFormula = source.appliedFormula }
             case .crop, .geometry: break  // The photograph's own framing.
             case .version, .upstreamRevision: break  // The caller pastes within one film model.
             }
@@ -145,6 +146,7 @@ nonisolated struct LookClip: Equatable, Sendable {
         var copy = recipe
         copy.crop = CropSelection()
         copy.geometry = ImageGeometry()
+        copy.appliedFormula = nil
         copy.dateBack = copy.dateBack?.portableCopy
         self.recipe = copy
         self.sourceID = sourceID

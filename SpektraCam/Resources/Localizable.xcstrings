@@ -1707,6 +1707,198 @@
         }
       }
     },
+    "camera.ez.active_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ Mode: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ 模式：%@"
+          }
+        }
+      }
+    },
+    "camera.ez.apply_darkroom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ · Apply Darkroom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ · 应用暗房效果"
+          }
+        }
+      }
+    },
+    "camera.ez.darkroom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply Darkroom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用暗房效果"
+          }
+        }
+      }
+    },
+    "camera.ez.label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ 模式"
+          }
+        }
+      }
+    },
+    "camera.ez.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "camera.ez.quality": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ Export Quality"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ 导出画质"
+          }
+        }
+      }
+    },
+    "camera.ez.quality.full": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full (12 MP)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整（12 MP）"
+          }
+        }
+      }
+    },
+    "camera.ez.quality.high": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High (3072 px)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高（3072 px）"
+          }
+        }
+      }
+    },
+    "camera.ez.quality.low": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low (2048 px)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "低（2048 px）"
+          }
+        }
+      }
+    },
+    "camera.ez.storage": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ Storage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EZ 存储方式"
+          }
+        }
+      }
+    },
+    "camera.ez.storage.keep": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep negative in Library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在图库中保留底片"
+          }
+        }
+      }
+    },
+    "camera.ez.storage.photos_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export to Photos only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅导出至“照片”"
+          }
+        }
+      }
+    },
     "camera.failed_save": {
       "comment": "Camera interface text.",
       "extractionState": "manual",
@@ -7295,6 +7487,22 @@
         }
       }
     },
+    "formula.hide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        }
+      }
+    },
     "formula.import.add": {
       "comment": "Formulae: sharing and importing. New copy; human editorial review pending.",
       "extractionState": "manual",
@@ -7925,6 +8133,22 @@
         }
       }
     },
+    "formula.restore_built_ins": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Built-ins"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复内置配方"
+          }
+        }
+      }
+    },
     "formula.save_as": {
       "comment": "Formulae: saved looks. New copy; human editorial review pending.",
       "extractionState": "manual",
@@ -7939,6 +8163,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "存储为配方…"
+          }
+        }
+      }
+    },
+    "formula.section.built_in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置"
+          }
+        }
+      }
+    },
+    "formula.section.mine": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Formulae"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的配方"
           }
         }
       }

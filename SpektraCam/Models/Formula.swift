@@ -84,6 +84,22 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
         recipe = kept
         self.luts = self.parts.contains(.look) ? luts.filter { kept.look.activeIdentifiers.contains($0.id) } : []
     }
+    /// Internal constructor used for bundled starter formulae.
+    init(
+        builtInID: UUID, name: String, note: String = "",
+        parts: [EditRecipe.Part], recipe: EditRecipe
+    ) {
+        self.id = builtInID
+        self.name = name
+        self.note = note
+        self.created = Date(timeIntervalSince1970: 1_767_225_600)
+        self.parts = EditRecipe.Part.allCases.filter(parts.contains)
+        self.partVersions = Dictionary(uniqueKeysWithValues: self.parts.map { ($0, Self.readable[$0] ?? 1) })
+        self.unreadable = []
+        self.recipe = LookClip(recipe).recipe
+        self.luts = []
+    }
+
     static func validated(_ name: String) throws -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 80 else { throw Failure.name }
@@ -100,7 +116,10 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
         to base: EditRecipe, parts subset: Set<EditRecipe.Part>? = nil, rawTarget: Bool
     ) -> EditRecipe {
         let chosen = Set(parts).intersection(subset ?? Set(parts))
-        return base.taking(chosen, from: recipe, rawTarget: rawTarget, partVersions: partVersions)
+        var next = base.taking(chosen, from: recipe, rawTarget: rawTarget, partVersions: partVersions)
+        next.appliedFormula = EditRecipe.AppliedFormula(
+            id: id, name: name, baseDigest: next.formulaStateDigest)
+        return next
     }
 
     // MARK: File

@@ -176,6 +176,36 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
             }
         }
         .overlay {
+            if let gateAspect = model.ezBrightlineAspect, model.source != nil || showsDemoScene {
+                GeometryReader { proxy in
+                    let targetAspect = landscape ? gateAspect : (1.0 / gateAspect)
+                    let viewSize = proxy.size
+                    let cropSize: CGSize = {
+                        guard viewSize.width > 0, viewSize.height > 0 else { return viewSize }
+                        if viewSize.width / viewSize.height > targetAspect {
+                            return CGSize(width: viewSize.height * targetAspect, height: viewSize.height)
+                        }
+                        return CGSize(width: viewSize.width, height: viewSize.width / targetAspect)
+                    }()
+                    let cropRect = CGRect(
+                        x: (viewSize.width - cropSize.width) * 0.5,
+                        y: (viewSize.height - cropSize.height) * 0.5,
+                        width: cropSize.width,
+                        height: cropSize.height)
+                    ZStack {
+                        Path { path in
+                            path.addRect(CGRect(origin: .zero, size: viewSize))
+                            path.addRect(cropRect)
+                        }
+                        .fill(.black.opacity(0.42), style: FillStyle(eoFill: true))
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .strokeBorder(.white.opacity(0.85), lineWidth: 1.25)
+                            .frame(width: cropRect.width, height: cropRect.height)
+                    }
+                }.allowsHitTesting(false)
+            }
+        }
+        .overlay {
             if let point = focusPoint, model.state == .ready {
                 GeometryReader { proxy in
                     let origin = proxy.frame(in: .global).origin

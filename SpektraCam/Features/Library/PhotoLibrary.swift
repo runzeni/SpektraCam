@@ -549,7 +549,8 @@ import SwiftData
         }
         return try await apply(
             Set(formula.parts).intersection(parts ?? Set(formula.parts)), of: formula.recipe, to: ids,
-            partVersions: formula.partVersions)
+            partVersions: formula.partVersions,
+            appliedFormula: (id: formula.id, name: formula.name))
     }
     /// The photo as a formula would leave it, for a thumbnail. Nothing is saved.
     func preview(_ photo: LibraryPhoto, applying formula: Formula) -> LibraryPhoto? {
@@ -563,7 +564,7 @@ import SwiftData
             next.constrainFilmEdgeCrop(
                 imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
         }
-        guard next != saved else { return photo }
+        guard next.withoutAppliedFormula != saved.withoutAppliedFormula else { return photo }
         guard let data = try? LibraryPhoto.recipeData(next) else { return nil }
         var result = photo
         result.recipeData = data
@@ -573,7 +574,8 @@ import SwiftData
     }
     private func apply(
         _ parts: Set<EditRecipe.Part>, of source: EditRecipe, to ids: Set<UUID>,
-        partVersions: [EditRecipe.Part: Int] = [:]
+        partVersions: [EditRecipe.Part: Int] = [:],
+        appliedFormula: (id: UUID, name: String)? = nil
     ) async throws -> PasteOutcome {
         guard !parts.isEmpty else { return PasteOutcome() }
         try flushPending()
@@ -589,6 +591,10 @@ import SwiftData
                 continue
             }
             var next = base.taking(parts, from: source, rawTarget: photo.isRAW, partVersions: partVersions)
+            if let meta = appliedFormula {
+                next.appliedFormula = EditRecipe.AppliedFormula(
+                    id: meta.id, name: meta.name, baseDigest: next.formulaStateDigest)
+            }
             if photo.metadata.width > 0, photo.metadata.height > 0 {
                 next.constrainFilmEdgeCrop(
                     imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))

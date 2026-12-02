@@ -963,5 +963,29 @@ import UniformTypeIdentifiers
         try lib!.setStarred(false, for: [firstID])
         precondition(lib!.filteredPhotos(.starred).isEmpty)
         print("PASS: V4 StarredRecord persistence, LibraryFilter (.starred/.edited), and LibrarySortOrder (.dateCaptured/.dateAdded)")
+
+        // Built-in starter formulae, duplicate-to-user copy, and AppliedFormula badge tracking.
+        precondition(BuiltInFormulae.all.count == 6, "Expected 6 built-in starter formulae")
+        try await lib!.formulae.load()
+        precondition(lib!.formulae.builtInItems.count == 6, "Built-in starter formulae did not load")
+        guard let portra = lib!.formulae.allOrdered.first(where: { $0.name == "Portra Everyday" }),
+              let ezCandidate = lib!.photos.first else {
+            preconditionFailure("Missing Portra Everyday built-in or target photo")
+        }
+        let userDupID = try await lib!.formulae.duplicate(portra.id, name: "Portra Copy")
+        precondition(lib!.formulae.items.contains(where: { $0.id == userDupID }))
+        _ = try await lib!.applyFormula(portra, to: [ezCandidate.id])
+        var appliedRecipe = try lib!.recipe(ezCandidate.id)!
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday",
+                     "Unexpected appliedFormulaLabel: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
+        lib = nil
+        lib = try PhotoLibrary(root: libRoot, cache: libCache, modelDirectory: dataDirectory, now: { clock })
+        appliedRecipe = try lib!.recipe(ezCandidate.id)!
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday",
+                     "AppliedFormula did not persist across relaunch")
+        appliedRecipe.temperature = (appliedRecipe.temperature ?? 5500) + 50
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday •",
+                     "Modified recipe did not append dirty indicator: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
+        print("PASS: BuiltInFormulae pack, built-in duplication, and AppliedFormula badge tracking")
     }
 }

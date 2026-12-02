@@ -389,7 +389,10 @@ struct FormulaDetailView: View {
     @State private var copied = false
     /// The link that carries this formula, or nil when it is too large for one.
     private var link: URL? {
-        try? FormulaLink.url(for: Data(contentsOf: library.formulae.fileURL(id)))
+        if let builtIn = BuiltInFormulae.all.first(where: { $0.id == id }) {
+            return try? FormulaLink.url(for: builtIn.data())
+        }
+        return try? FormulaLink.url(for: Data(contentsOf: library.formulae.fileURL(id)))
     }
 
     var body: some View {
@@ -458,13 +461,15 @@ struct FormulaDetailView: View {
             .navigationTitle(formula.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "lut.rename", defaultValue: "Rename")) {
-                        name = formula.name
-                        note = formula.note
-                        renaming = true
+                if !BuiltInFormulae.isBuiltIn(id) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "lut.rename", defaultValue: "Rename")) {
+                            name = formula.name
+                            note = formula.note
+                            renaming = true
+                        }
+                        .accessibilityIdentifier("formula.detail.rename")
                     }
-                    .accessibilityIdentifier("formula.detail.rename")
                 }
             }
             .modifier(LUTRequest(library: library, wanted: $wanted, failure: $failure))

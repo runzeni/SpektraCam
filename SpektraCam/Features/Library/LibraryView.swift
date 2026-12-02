@@ -529,7 +529,7 @@ struct LibraryView: View {
                 LibraryCollectionGrid(
                     sections: sections,
                     images: library.images,
-                    formulae: library.formulae.ordered,
+                    formulae: library.formulae.allOrdered,
                     installedLUTs: library.luts,
                     canPasteLook: library.copiedLook != nil,
                     showsHeaders: showsDayHeaders,
@@ -592,13 +592,13 @@ struct LibraryView: View {
         }
         .background(PhotoTheme.canvas)
     }
-    /// Saved formulae as a submenu. A formula that cannot be applied here is shown disabled.
+    /// Saved & built-in formulae as a submenu. A formula that cannot be applied here is shown disabled.
     @ViewBuilder private func formulaMenu(_ targets: @escaping () -> Set<UUID>) -> some View {
-        if !library.formulae.items.isEmpty {
+        if !library.formulae.allItems.isEmpty {
             Menu(
                 String(localized: "formula.apply", defaultValue: "Apply Formula"), systemImage: "flask"
             ) {
-                ForEach(library.formulae.ordered) { formula in
+                ForEach(library.formulae.allOrdered) { formula in
                     Button(formula.name) { applyFormula(formula, to: targets()) }
                         .disabled(formula.problem(luts: library.luts) != nil)
                 }

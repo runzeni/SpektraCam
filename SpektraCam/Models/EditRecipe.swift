@@ -55,6 +55,40 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         var id: Self { self }
         var title: String { self == .spektrafilm ? "Spektrafilm" : "3D LUT" }
     }
+    enum MeteringMode: String, Codable, CaseIterable, Identifiable, Sendable {
+        case asShot = "as_shot"
+        case centerWeighted = "center_weighted"
+        case matrix = "matrix"
+        case multiZone = "multi_zone"
+        case partial = "partial"
+        case highlightWeighted = "highlight_weighted"
+        case median = "median"
+        case average = "average"
+        var id: Self { self }
+        static var autoMethods: [Self] {
+            [.centerWeighted, .matrix, .multiZone, .partial, .highlightWeighted, .median, .average]
+        }
+        var title: String {
+            switch self {
+            case .asShot:
+                String(localized: "option.metering.as_shot", defaultValue: "As Shot")
+            case .centerWeighted:
+                String(localized: "option.metering.center_weighted", defaultValue: "Center Weighted")
+            case .matrix:
+                String(localized: "option.metering.matrix", defaultValue: "Matrix")
+            case .multiZone:
+                String(localized: "option.metering.multi_zone", defaultValue: "Multi Zone")
+            case .partial:
+                String(localized: "option.metering.partial", defaultValue: "Partial")
+            case .highlightWeighted:
+                String(localized: "option.metering.highlight_weighted", defaultValue: "Highlight Weighted")
+            case .median:
+                String(localized: "option.metering.median", defaultValue: "Median")
+            case .average:
+                String(localized: "option.metering.average", defaultValue: "Average")
+            }
+        }
+    }
     struct LUTSlot: Codable, Equatable, Sendable {
         var id: String? = nil
         var mix = 1.0
@@ -203,6 +237,20 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         return copy
     }
     var bypassesPrint: Bool { look.mode == .spektrafilm && scanFilm }
+    var meteringMode: MeteringMode {
+        get {
+            guard flag("camera.auto_exposure") else { return .asShot }
+            return MeteringMode(rawValue: choice("camera.auto_exposure_method")) ?? .centerWeighted
+        }
+        set {
+            if newValue == .asShot {
+                flags["camera.auto_exposure"] = false
+            } else {
+                flags["camera.auto_exposure"] = true
+                choices["camera.auto_exposure_method"] = newValue.rawValue
+            }
+        }
+    }
     var resolvedFilmEdgeType: FilmEdgeType {
         (filmEdgeSelection ?? FilmEdgeSelection()).resolvedType(for: self)
     }

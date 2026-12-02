@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 struct ExportPanel: View {
@@ -200,7 +203,12 @@ struct ExportPanel: View {
         Task {
             do {
                 try await PhotoLibraryWriter.save(url)
-                if self.url == url { saved = true }
+                if self.url == url {
+                    saved = true
+                    #if canImport(UIKit)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    #endif
+                }
             } catch { saveFailure = error.localizedDescription }
             saving = false
         }

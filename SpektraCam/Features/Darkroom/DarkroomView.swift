@@ -652,12 +652,15 @@ struct DarkroomView: View {
             if let onDiscreteLayoutChange { onDiscreteLayoutChange(value) } else { layout = value }
         }
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker(String(localized: "darkroom.paper", defaultValue: "Paper"), selection: binding(\.paper)) {
-                    ForEach(PrintLayout.Paper.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).accessibilityIdentifier("darkroom.paper")
-                if current.paper != .asImage {
+            HStack(spacing: 8) {
+                PanelTabs(
+                    options: PrintLayout.Paper.allCases.map { ($0, $0.title) },
+                    selection: binding(\.paper),
+                    prefix: "darkroom.paper.",
+                    surface: .inPanel
+                )
+                .accessibilityIdentifier("darkroom.paper")
+                if current.paper.isRotatable {
                     Button(String(localized: "darkroom.rotate_paper", defaultValue: "Rotate paper"), systemImage: "rotate.right") {
                         var next = current
                         let landscape = current.paperAspect(imageAspect: sourceSize.width / sourceSize.height) > 1

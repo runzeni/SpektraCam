@@ -87,6 +87,33 @@ import UniformTypeIdentifiers
                 let warm = try SourceImageRenderer.prepare(
                     data: data, fallback: photo.preview, recipe: recipe, maximum: 1080)
                 precondition(warm.pixels != initial.pixels, "RAW Kelvin did not affect pixels")
+
+                // As Shot exposure preserves native RAW baselineExposure while metered exposure zeroes it,
+                // and toggling back on cached CIRAWFilter decoders must reproduce exact linear means.
+                if abs(raw.baselineExposure) > 0.02 {
+                    var asShotRecipe = EditRecipe()
+                    asShotRecipe.temperature = photo.rawTemperature
+                    asShotRecipe.flags["camera.auto_exposure"] = false
+                    var meteredRecipe = EditRecipe()
+                    meteredRecipe.temperature = photo.rawTemperature
+                    meteredRecipe.flags["camera.auto_exposure"] = true
+                    let meteredFirst = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: meteredRecipe, maximum: 1080)
+                    let asShotPrepared = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: asShotRecipe, maximum: 1080)
+                    let meteredAgain = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: meteredRecipe, maximum: 1080)
+                    let meanMetered = meteredFirst.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(meteredFirst.pixels.count)
+                    let meanAsShot = asShotPrepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(asShotPrepared.pixels.count)
+                    let meanAgain = meteredAgain.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(meteredAgain.pixels.count)
+                    let expectedRatio = pow(2.0, Double(raw.baselineExposure))
+                    precondition(
+                        abs((meanAsShot / max(meanMetered, 1e-9)) - expectedRatio) < 0.05,
+                        "As-shot baseline EV ratio mismatch: \(meanAsShot / max(meanMetered, 1e-9)) vs \(expectedRatio)")
+                    precondition(
+                        abs(meanAgain - meanMetered) < 1e-7 && meteredAgain.pixels == meteredFirst.pixels,
+                        "Toggling As Shot on cached RAW decoder mutated subsequent metered output")
+                }
             }
             let type =
                 CGImageSourceGetType(CGImageSourceCreateWithData(data as CFData, nil)!)! as String

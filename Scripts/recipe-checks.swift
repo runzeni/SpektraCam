@@ -358,7 +358,7 @@ import Foundation
         file["futureField"] = ["kept": true]
         var stored = file["recipe"] as! [String: Any]
         var layout = stored["printLayout"] as! [String: Any]
-        layout["paper"] = "elevenByFourteen"
+        layout["paper"] = "sixteenByTwenty"
         stored["printLayout"] = layout
         file["recipe"] = stored
         let newer = try JSONSerialization.data(withJSONObject: file)
@@ -373,8 +373,20 @@ import Foundation
         let renamed = try Formula.renaming(newer, name: "Renamed", note: "")
         let kept = try JSONSerialization.jsonObject(with: renamed) as! [String: Any]
         precondition(kept["name"] as? String == "Renamed" && (kept["futureField"] as? [String: Any])?["kept"] as? Bool == true)
-        precondition(((kept["recipe"] as! [String: Any])["printLayout"] as! [String: Any])["paper"] as? String == "elevenByFourteen",
+        precondition(((kept["recipe"] as! [String: Any])["printLayout"] as! [String: Any])["paper"] as? String == "sixteenByTwenty",
             "Renaming stripped settings this build cannot read")
+        precondition(!PrintLayout.Paper.asImage.isRotatable && !PrintLayout.Paper.square.isRotatable)
+        for paper in [PrintLayout.Paper.square, .fourByFive, .elevenByFourteen, .a4] {
+            if paper != .square { precondition(paper.isRotatable, "Paper \(paper) should be rotatable") }
+            var paperRecipe = EditRecipe()
+            var paperLayout = PrintLayout()
+            paperLayout.paper = paper
+            paperRecipe.printLayout = paperLayout
+            let paperData = try Formula(name: "Paper \(paper.rawValue)", parts: [.darkroom], from: paperRecipe, luts: []).data()
+            let decodedPaper = try Formula(data: paperData)
+            precondition(decodedPaper.unreadable.isEmpty && decodedPaper.recipe.printLayout?.paper == paper,
+                "Paper \(paper.rawValue) failed Formula round-trip")
+        }
         let copy = try Formula.duplicating(data, name: "Copy")
         let duplicate = try Formula(data: copy.data)
         precondition(duplicate.id == copy.id && duplicate.id != formula.id && duplicate.recipe == formula.recipe)

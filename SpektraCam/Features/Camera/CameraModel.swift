@@ -261,6 +261,8 @@ import UIKit
             {
                 exposureBias = min(
                     max(Double(value.bias), exposureRange.lowerBound), exposureRange.upperBound)
+                let recorded = exposureBias
+                Task { await service.recordHardwareExposureBias(recorded) }
             }
         }
     }
@@ -275,7 +277,7 @@ import UIKit
         busy = true
         writeFailure = nil
         transientFailure = nil
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
                 let demoToken = thumbnailCoordinator.issueToken(
@@ -479,6 +481,9 @@ import UIKit
     }
     func selectLens(_ lens: CameraLens, macro: Bool = false) async {
         guard !busy, state == .ready else { return }
+        if lens.id != selectedLens?.id || macro != self.macro {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
                 selectedLens = lens
@@ -490,10 +495,10 @@ import UIKit
         #endif
         busy = true
         defer { busy = false }
+        biasSetAt = Date()
         do {
             apply(try await service.selectLens(lens.id, macro: macro))
             transientFailure = nil
-            UISelectionFeedbackGenerator().selectionChanged()
         } catch CameraFailure.notReady {
         } catch { transientFailure = error.localizedDescription }
     }
@@ -507,6 +512,7 @@ import UIKit
         #endif
         busy = true
         defer { busy = false }
+        biasSetAt = Date()
         do {
             apply(try await service.setHighResolution(enabled))
             transientFailure = nil

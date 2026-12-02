@@ -128,6 +128,7 @@ actor CameraService {
     private var source: CameraPreviewSource?
     private var readinessBridge: CameraReadinessBridge?
     private var sourceDeviceID: String?
+    private var desiredExposureBias: Double = 0
     private var formats: [CameraFormat: FormatSpec] = [:]
     private var preferredFormat: CameraFormat?
     private var preparedFlash = false
@@ -264,6 +265,11 @@ actor CameraService {
         let maximumDims = selectable.last ?? maximumDimensions()
         let interrupted = session.isInterrupted
         if !interrupted { interruptionReason = nil }
+        let range = max(-3, Double(device.minExposureTargetBias))...min(
+            3, Double(device.maxExposureTargetBias))
+        let bias = abs(desiredExposureBias) >= 0.01
+            ? min(max(desiredExposureBias, range.lowerBound), range.upperBound)
+            : Double(device.exposureTargetBias)
         return Configuration(
             source: source, readinessBridge: bridge, outputReady: isReadyToCapture,
             interrupted: interrupted,
@@ -277,10 +283,8 @@ actor CameraService {
             lenses: lenses, selectedLens: activeLens, macro: macro, highResolution: highResolution,
             standardMegapixels: Self.nominalMegapixels(standardDims),
             maximumMegapixels: Self.nominalMegapixels(maximumDims),
-            exposureBias: Double(device.exposureTargetBias),
-            exposureRange: max(
-                -3, Double(device.minExposureTargetBias))...min(
-                    3, Double(device.maxExposureTargetBias)),
+            exposureBias: bias,
+            exposureRange: range,
             flashAvailable: device.hasFlash && output.supportedFlashModes.contains(.on))
     }
     private static func focalLength35mm(for device: AVCaptureDevice) -> Int {
@@ -369,6 +373,11 @@ actor CameraService {
         }
         if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
+        }
+        let targetBias = Self.clampedExposureBias(
+            desiredExposureBias, min: device.minExposureTargetBias, max: device.maxExposureTargetBias)
+        if abs(targetBias - device.exposureTargetBias) >= 0.01 {
+            device.setExposureTargetBias(targetBias, completionHandler: nil)
         }
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
@@ -664,12 +673,24 @@ actor CameraService {
             }
         }
     }
+    nonisolated static func clampedExposureBias(
+        _ desired: Double, min minBias: Float, max maxBias: Float
+    ) -> Float {
+        let clamped = min(max(desired, -3), 3)
+        return min(max(Float(clamped), minBias), maxBias)
+    }
+    func recordHardwareExposureBias(_ value: Double) {
+        guard value.isFinite else { return }
+        desiredExposureBias = min(max(value, -3), 3)
+    }
     func setExposureBias(_ value: Double) throws {
-        guard !closed, session.isRunning, value.isFinite,
+        guard !closed, value.isFinite else { throw CameraFailure.notReady }
+        desiredExposureBias = min(max(value, -3), 3)
+        guard session.isRunning,
             let device = (session.inputs.first as? AVCaptureDeviceInput)?.device
         else { throw CameraFailure.notReady }
-        let bias = min(
-            max(Float(value), device.minExposureTargetBias), device.maxExposureTargetBias)
+        let bias = Self.clampedExposureBias(
+            desiredExposureBias, min: device.minExposureTargetBias, max: device.maxExposureTargetBias)
         guard abs(bias - device.exposureTargetBias) >= 0.01 else { return }
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
@@ -810,6 +831,7 @@ actor CameraService {
         readinessBridge = nil
         video.setSampleBufferDelegate(nil, queue: nil)
         meter = nil
+        desiredExposureBias = 0
         readingsSink.finish()
         sink.finish()
     }

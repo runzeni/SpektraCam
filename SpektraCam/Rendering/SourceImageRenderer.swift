@@ -89,11 +89,11 @@ nonisolated enum SourceImageRenderer {
         var context: CIContext {
             RenderPrecision.resolved.usesHalfFloat ? context16 : context32
         }
-        private var filters: [Intent: (CIRAWFilter, Float, Float)] = [:]
+        private var filters: [Intent: (CIRAWFilter, Float, Float, Float)] = [:]
         private var maximum: Int?
         func raw(
             _ data: Data, type: String?, intent: Intent, maximum: Int
-        ) throws -> (CIRAWFilter, Float, Float) {
+        ) throws -> (CIRAWFilter, Float, Float, Float) {
             if self.maximum != maximum { filters.removeAll(); self.maximum = maximum }
             if let cached = filters[intent] { return cached }
             let result = try SourceImageRenderer.raw(data, type: type, intent: intent, maximum: maximum)
@@ -104,12 +104,13 @@ nonisolated enum SourceImageRenderer {
 
     private static func raw(
         _ data: Data, type: String?, intent: Intent, maximum: Int
-    ) throws -> (CIRAWFilter, Float, Float) {
+    ) throws -> (CIRAWFilter, Float, Float, Float) {
         guard let raw = CIRAWFilter(imageData: data, identifierHint: type),
             raw.nativeSize.width > 0, raw.nativeSize.height > 0
         else { throw Failure.raw }
         raw.scaleFactor = Float(
             min(1, Double(maximum) / max(raw.nativeSize.width, raw.nativeSize.height)))
+        let nativeBaseline = raw.baselineExposure
         if intent == .sceneLinear {
             raw.baselineExposure = 0
             raw.shadowBias = 0
@@ -117,7 +118,7 @@ nonisolated enum SourceImageRenderer {
             raw.localToneMapAmount = 0
             raw.isGamutMappingEnabled = false
         }
-        return (raw, raw.neutralTemperature, raw.neutralTint)
+        return (raw, raw.neutralTemperature, raw.neutralTint, nativeBaseline)
     }
 
     static func prepare(
@@ -152,14 +153,19 @@ nonisolated enum SourceImageRenderer {
         let description = known ?? data.flatMap { PhotoSource.describe($0, typeHint: sourceType) }
         if data != nil && description == nil { throw Failure.decode }
         if renderedSource == nil, let data, description?.isRAW == true {
-            let (raw, temperature, tint) = try decoder?.raw(
+            let (raw, temperature, tint, baselineExposure) = try decoder?.raw(
                 data, type: description?.type, intent: intent, maximum: maximum)
                 ?? Self.raw(data, type: description?.type, intent: intent, maximum: maximum)
             rawInput = true
             // The film model needs scene light. Photo LUTs expect a rendered sRGB photograph:
             // retain the decoder's per-file baseline and default look for that input contract.
-            // A fixed ProRAW EV offset cannot replace the DNG's image-specific rendering tags.
+            // When auto-exposure is off (As Shot), preserve the DNG's linear baselineExposure tag;
+            // when auto-exposure is on, keep baselineExposure = 0 so saved recipes stay identical.
             // RAW exposure belongs before the decoder's nonlinear development look.
+            if intent == .sceneLinear {
+                let targetBaseline: Float = recipe.flag("camera.auto_exposure") ? 0 : baselineExposure
+                if raw.baselineExposure != targetBaseline { raw.baselineExposure = targetBaseline }
+            }
             let exposure = Float(recipe.source.exposureEV)
             let white = recipe.temperature.map(Float.init) ?? temperature
             let adjustedTint = min(max(tint + Float(recipe.source.tint), -150), 150)

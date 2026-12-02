@@ -43,6 +43,7 @@ actor PhotoRenderer {
         var input: SourceImageRenderer.Input?
         var inputKey: EditRecipe.Source?
         var inputTemperature: Double?
+        var inputRAWBaseline = false
         var inputLookMode: EditRecipe.LookMode?
         var meter: MeteringCore.Image?
         var meteredEV = [String: Double]()
@@ -154,6 +155,7 @@ actor PhotoRenderer {
             preview.baseline = nil
             preview.baselineImage = nil
             preview.input = nil
+            preview.inputRAWBaseline = false
             preview.meter = nil
             preview.meteredEV.removeAll()
         }
@@ -162,11 +164,16 @@ actor PhotoRenderer {
     private func previewInput(_ recipe: EditRecipe) throws -> SourceImageRenderer.Input {
         selectInputMode(recipe.inputMode)
         let resolvedTemperature = recipe.temperature ?? initialTemperature
-        if preview.inputKey == recipe.source, preview.inputTemperature == resolvedTemperature, let input = preview.input {
+        let rawUsesBaseline = sourceDescription?.isRAW == true
+            && recipe.inputMode == .spektrafilm
+            && !recipe.flag("camera.auto_exposure")
+        if preview.inputKey == recipe.source, preview.inputTemperature == resolvedTemperature,
+            preview.inputRAWBaseline == rawUsesBaseline, let input = preview.input
+        {
             return input
         }
         let result: SourceImageRenderer.Input
-        if recipe.source == EditRecipe.Source(), resolvedTemperature == initialTemperature {
+        if !rawUsesBaseline, recipe.source == EditRecipe.Source(), resolvedTemperature == initialTemperature {
             result = try baselineInput()
         } else {
             let canReuse = sourceDescription?.isRAW != true
@@ -180,6 +187,7 @@ actor PhotoRenderer {
         preview.input = result
         preview.inputKey = recipe.source
         preview.inputTemperature = resolvedTemperature
+        preview.inputRAWBaseline = rawUsesBaseline
         return result
     }
     func render(
@@ -207,6 +215,7 @@ actor PhotoRenderer {
             preview.baseline = nil
             preview.baselineImage = nil
             preview.input = nil
+            preview.inputRAWBaseline = false
             preview.filmRecipe = nil
             preview.filmImage = nil
             preview.opticsKey = nil
@@ -660,7 +669,7 @@ actor PhotoRenderer {
     private struct EdgeSourceKey: Equatable {
         let source: EditRecipe.Source, temperature: Double?, footprint: CGRect
         let geometry: ImageGeometry, maximum: Int, size: CGSize
-        let intent: SourceImageRenderer.Intent, precision: RenderPrecision
+        let intent: SourceImageRenderer.Intent, rawUsesBaseline: Bool, precision: RenderPrecision
     }
     private struct EdgeCentreExposureKey: Equatable {
         let format: FilmEdgeLayout.Format
@@ -755,10 +764,13 @@ actor PhotoRenderer {
         _ recipe: EditRecipe, framing: EditRecipe, footprint: CGRect, maximum: Int,
         intent: SourceImageRenderer.Intent, size: CGSize
     ) throws -> SourceImageRenderer.Input {
+        let rawUsesBaseline = sourceDescription?.isRAW == true
+            && intent == .sceneLinear
+            && !recipe.flag("camera.auto_exposure")
         let key = EdgeSourceKey(
             source: recipe.source, temperature: recipe.temperature ?? initialTemperature, footprint: footprint,
             geometry: framing.geometry, maximum: maximum, size: size,
-            intent: intent, precision: RenderPrecision.resolved)
+            intent: intent, rawUsesBaseline: rawUsesBaseline, precision: RenderPrecision.resolved)
         if let index = edgeSources.firstIndex(where: { $0.key == key }) {
             let hit = edgeSources.remove(at: index)
             edgeSources.append(hit)

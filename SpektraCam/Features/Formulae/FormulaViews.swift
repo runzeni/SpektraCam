@@ -1,5 +1,8 @@
 import PhotosUI
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 extension Formula {
@@ -244,6 +247,9 @@ struct SaveFormulaSheet: View {
                     Formula(
                         name: name, note: note, parts: chosen, from: recipe, luts: references,
                         neutralTemperature: neutralTemperature))
+                #if canImport(UIKit)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                #endif
                 dismiss()
             } catch { failure = error.localizedDescription }
             saving = false

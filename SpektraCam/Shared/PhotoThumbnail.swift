@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// One standard circular action size (`44 × 44` visible circle and touch target, matching native
 /// navigation bar items) shared across toolbars, floating photo actions, Compare, Loupe, and Crop.
@@ -130,7 +133,12 @@ struct CameraButton: View {
         Button(
             String(localized: "camera.camera", defaultValue: "Camera"),
             systemImage: "camera"
-        ) { openCamera?() }
+        ) {
+            #if canImport(UIKit)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            openCamera?()
+        }
         .buttonBorderShape(.circle)
         .accessibilityLabel(String(localized: "camera.camera", defaultValue: "Camera"))
     }

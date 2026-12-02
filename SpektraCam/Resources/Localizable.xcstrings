@@ -92,6 +92,24 @@
         }
       }
     },
+    "about.compare_uses_crop" : {
+      "comment" : "About settings toggle. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Before/After uses crop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前后对比保持裁切"
+          }
+        }
+      }
+    },
     "about.editor_preview" : {
       "comment" : "Preview and batch export interface text. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -878,6 +896,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "品红平衡"
+          }
+        }
+      }
+    },
+    "adjust.metering" : {
+      "comment" : "Exposure metering mode label. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metering"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测光"
           }
         }
       }
@@ -6377,6 +6413,24 @@
         }
       }
     },
+    "formula.card.all_photos" : {
+      "comment" : "Formulae: link, code and formula card. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Photos…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部照片…"
+          }
+        }
+      }
+    },
     "formula.card.kicker" : {
       "comment" : "Formulae: link, code and formula card. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -8731,6 +8785,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更新 LUT…"
+          }
+        }
+      }
+    },
+    "option.metering.as_shot" : {
+      "comment" : "Exposure metering choice. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As Shot"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拍摄原片曝光"
           }
         }
       }

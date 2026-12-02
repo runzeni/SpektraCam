@@ -267,7 +267,10 @@ struct PhotoDetailView: View {
             try Task.checkCancellation()
             image = UIImage(cgImage: frame)
             imageIdentity = "\(photo.id)-\(photo.renderKey)"
-            let stats = await HistogramWorker.shared.make(frame)
+            let roi = savedRecipe?.presentationImageRect(
+                in: CGSize(width: frame.width, height: frame.height),
+                sourceSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
+            let stats = await HistogramWorker.shared.make(frame, roi: roi)
             if !Task.isCancelled { histogram = stats }
             // The precise viewer is already visible. Prepare one neutral source after
             // a short pause; fast paging cancels this before another RAW decode starts.

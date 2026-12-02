@@ -20,6 +20,8 @@ struct AppInformationView: View {
     @AppStorage(EditorDefaults.halationKey) private var defaultHalation = true
     @AppStorage(EditorDefaults.grainKey) private var defaultGrain = true
     @AppStorage(EditorDefaults.monochromeGrainKey) private var defaultMonochromeGrain = false
+    @AppStorage(EditorDefaults.meteringKey) private var defaultMetering = EditRecipe.MeteringMode.asShot.rawValue
+    @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @AppStorage(CameraModel.rememberFlashKey) private var rememberFlash = false
     @Environment(\.appAccent) private var accent
     @Environment(\.dismiss) private var dismiss
@@ -101,6 +103,11 @@ struct AppInformationView: View {
                     .onChange(of: rememberFlash) { _, enabled in
                         if !enabled { UserDefaults.standard.removeObject(forKey: "camera.flashOn") }
                     }
+                    Toggle(
+                        String(localized: "about.compare_uses_crop", defaultValue: "Before/After uses crop"),
+                        isOn: $compareUsesCrop
+                    )
+                    .accessibilityIdentifier("about.compareUsesCrop")
                     previewPicker(
                         String(localized: "about.library_preview", defaultValue: "Library preview"),
                         selection: $libraryMaximum, identifier: "about.libraryPreview")
@@ -144,6 +151,19 @@ struct AppInformationView: View {
                         ))
                 }
                 Section(String(localized: "about.new_edit_defaults", defaultValue: "New edit defaults")) {
+                    Picker(
+                        String(localized: "adjust.metering", defaultValue: "Metering"),
+                        selection: $defaultMetering
+                    ) {
+                        Text(EditRecipe.MeteringMode.asShot.title)
+                            .tag(EditRecipe.MeteringMode.asShot.rawValue)
+                        Divider()
+                        ForEach(EditRecipe.MeteringMode.autoMethods) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.defaultMetering")
                     Toggle(String(localized: "effects.halation", defaultValue: "Halation"), isOn: $defaultHalation)
                         .accessibilityIdentifier("about.defaultHalation")
                     Toggle(String(localized: "effects.grain", defaultValue: "Grain"), isOn: $defaultGrain)

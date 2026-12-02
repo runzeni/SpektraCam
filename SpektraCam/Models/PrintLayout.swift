@@ -4,7 +4,7 @@ import Foundation
 /// Output finishing only. Capture gates and film support will have their own geometry.
 nonisolated struct PrintLayout: Codable, Equatable, Sendable {
     enum Paper: String, Codable, CaseIterable, Identifiable, Sendable {
-        case asImage, fourBySix, fiveBySeven, eightByTen
+        case asImage, fourBySix, fiveBySeven, eightByTen, square, fourByFive, elevenByFourteen, a4
         var id: Self { self }
         var shortToLong: Double? {
             switch self {
@@ -12,6 +12,10 @@ nonisolated struct PrintLayout: Codable, Equatable, Sendable {
             case .fourBySix: 4.0 / 6
             case .fiveBySeven: 5.0 / 7
             case .eightByTen: 8.0 / 10
+            case .square: 1.0
+            case .fourByFive: 4.0 / 5
+            case .elevenByFourteen: 11.0 / 14
+            case .a4: 210.0 / 297.0
             }
         }
         /// Long side of the sheet in millimetres.
@@ -21,6 +25,10 @@ nonisolated struct PrintLayout: Codable, Equatable, Sendable {
             case .fourBySix: 152.4
             case .fiveBySeven: 177.8
             case .eightByTen: 254
+            case .square: 203.2
+            case .fourByFive: 127.0
+            case .elevenByFourteen: 355.6
+            case .a4: 297.0
             }
         }
         var title: String {
@@ -29,8 +37,13 @@ nonisolated struct PrintLayout: Codable, Equatable, Sendable {
             case .fourBySix: "4 × 6"
             case .fiveBySeven: "5 × 7"
             case .eightByTen: "8 × 10"
+            case .square: "1 × 1"
+            case .fourByFive: "4 × 5"
+            case .elevenByFourteen: "11 × 14"
+            case .a4: "A4"
             }
         }
+        var isRotatable: Bool { self != .asImage && self != .square }
     }
     enum Orientation: String, Codable, Sendable { case automatic, portrait, landscape }
 

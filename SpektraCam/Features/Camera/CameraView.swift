@@ -518,6 +518,7 @@ struct CameraView: View {
 
     private var flashButton: some View {
         Button {
+            UISelectionFeedbackGenerator().selectionChanged()
             model.flashOn.toggle()
         } label: {
             Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash.fill")

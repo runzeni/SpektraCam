@@ -43,10 +43,7 @@ struct AdjustPanel: View {
                 field("camera.exposure_compensation_ev").disabled(filmDisabled)
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 10) {
-                        field("camera.auto_exposure")
-                        if session.recipe.flag("camera.auto_exposure") {
-                            field("camera.auto_exposure_method")
-                        }
+                        meteringControl
                         VStack(alignment: .leading, spacing: 8) {
                             NumericControl(
                                 title: String(
@@ -300,6 +297,47 @@ struct AdjustPanel: View {
             range: extendedBalance ? -100...100 : -35...35, step: 0.25, minimum: -200, maximum: 200,
             unit: "CC", identifier: path,
             onEditingChanged: { session.setInteraction(key: path, active: $0) })
+    }
+    private var meteringControl: some View {
+        let title = String(localized: "adjust.metering", defaultValue: "Metering")
+        let selected = session.recipe.meteringMode
+        let selectionBinding = Binding(
+            get: { session.recipe.meteringMode },
+            set: { value in
+                session.performDiscrete(key: "camera.auto_exposure") { $0.meteringMode = value }
+            }
+        )
+        return HStack(spacing: 8) {
+            Text(title).foregroundStyle(Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
+            Menu {
+                Picker(title, selection: selectionBinding) {
+                    Text(EditRecipe.MeteringMode.asShot.title).tag(EditRecipe.MeteringMode.asShot)
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Picker(title, selection: selectionBinding) {
+                    ForEach(EditRecipe.MeteringMode.autoMethods) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                CapsuleActionSurface(selected: true) {
+                    HStack(spacing: 5) {
+                        Text(selected.title)
+                            .multilineTextAlignment(.trailing).lineLimit(2)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(selected.title)
+            .accessibilityIdentifier("camera.auto_exposure")
+        }
+        .font(.footnote).frame(minHeight: 36)
     }
     @ViewBuilder private func field(_ path: String) -> some View {
         if let definition = ParameterDefinition.byPath[path] {

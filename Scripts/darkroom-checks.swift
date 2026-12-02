@@ -439,6 +439,34 @@ import Foundation
         precondition(!scratchesOnlyOff.hasCleanPrintEffects)
         scratchesOnlyOff.scratchesInImage = true
         precondition(scratchesOnlyOff.hasCleanPrintEffects)
-        print("PASS: clean-print distress presets, transfer, and scratch/dust geometry")
+
+        // Presentation ROI for histogram excludes Clean Print white paper borders.
+        let grayCtx = CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        grayCtx.setFillColor(CGColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+        grayCtx.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+        let graySource = grayCtx.makeImage()!
+        var printRecipe = EditRecipe()
+        var sheet = PrintLayout(); sheet.paper = .eightByTen; sheet.margin = 0.1; sheet.handSet = false
+        printRecipe.printLayout = sheet
+        let composited = try! PrintCompositor.render(graySource, layout: sheet, maximum: 500)
+        let roi = printRecipe.presentationImageRect(
+            in: CGSize(width: composited.width, height: composited.height),
+            sourceSize: CGSize(width: 600, height: 400))
+        let cw = Double(composited.width), ch = Double(composited.height)
+        precondition(roi.minX > 0.05 * cw && roi.maxX < 0.95 * cw && roi.minY > 0.05 * ch && roi.maxY < 0.95 * ch,
+                     "Clean print ROI did not inset past paper margin: \(roi)")
+        let providerData = CFDataGetBytePtr(composited.dataProvider!.data)!
+        let bpr = composited.bytesPerRow
+        let cornerR = providerData[0]
+        let expectedGray = pixels(graySource)[0]
+        let cx = Int(roi.midX.rounded())
+        let cy = Int(roi.midY.rounded())
+        let centerR = providerData[cy * bpr + cx * 4]
+        let innerTL = providerData[Int(ceil(roi.minY)) * bpr + Int(ceil(roi.minX)) * 4]
+        precondition(cornerR == 255 && centerR == expectedGray && innerTL == expectedGray,
+                     "PrintCompositor/ROI alignment mismatch: corner=\(cornerR) center=\(centerR) innerTL=\(innerTL) expected=\(expectedGray)")
+        print("PASS: clean-print distress presets, transfer, scratch/dust geometry, and presentation ROI")
     }
 }

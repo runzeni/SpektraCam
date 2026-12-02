@@ -33,6 +33,7 @@ struct EditorView: View {
     @State private var cropUndoGroupOpen = false
     @State private var lastCropEditedRecipe: EditRecipe?
     @State private var showOriginal = false
+    @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @State private var showPasteLook = false
     @State private var showSaveFormula = false
     @State private var formulaImporter = FormulaImportController()
@@ -538,7 +539,8 @@ struct EditorView: View {
             } else {
                 PhotoViewport(
                     image: showOriginal
-                        ? UIImage(cgImage: session.photo.preview) : session.displayImage,
+                        ? (compareUsesCrop ? session.croppedOriginalImage : UIImage(cgImage: session.photo.preview))
+                        : session.displayImage,
                     zoomedBottomInset: zoomedInspectorReserve,
                     // Beside its controls the photo has the full height, so it sits in the middle.
                     topAligned: layout == .stacked,
@@ -549,6 +551,33 @@ struct EditorView: View {
                     },
                     detail: showOriginal ? nil : session.detailProvider
                 )
+                .overlay(alignment: .topLeading) {
+                    Button {
+                        if showOriginal { showOriginal = false }
+                        session.performDiscrete(key: "tone.monochrome") { $0.tone.monochrome.toggle() }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        if panelExpanded { setExpanded(false) }
+                    } label: {
+                        Text(verbatim: "B&W")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .tracking(-0.3)
+                            .fixedSize()
+                    }
+                    .accessibilityAddTraits(session.recipe.tone.monochrome ? .isSelected : [])
+                    .photoActionStyle(selected: session.recipe.tone.monochrome)
+                    .accessibilityLabel(
+                        String(localized: "adjust.black_white", defaultValue: "Black & White"))
+                    .accessibilityValue(
+                        session.recipe.tone.monochrome
+                            ? String(localized: "common.on", defaultValue: "On")
+                            : String(localized: "common.off", defaultValue: "Off"))
+                    .accessibilityIdentifier("editor.monochrome")
+                    .padding(.top, 4 + PhotoInfoPanel.collapsedHeight + 8)
+                    .padding(.leading, 12)
+                    .opacity(infoExpanded ? 0 : 1)
+                    .allowsHitTesting(!infoExpanded)
+                    .accessibilityHidden(infoExpanded)
+                }
                 .overlay(alignment: .topTrailing) {
                     Button(compareTitle, systemImage: "square.on.square") {
                         showOriginal.toggle()

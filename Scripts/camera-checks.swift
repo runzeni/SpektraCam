@@ -211,6 +211,11 @@ import UniformTypeIdentifiers
             encodedHeaderDimensions: (4032, 3024))
         precondition(heic12.width == 4032 && heic12.height == 3024, "HEIC ignored encoded header dimensions: \(heic12)")
 
-        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, and CameraModel lifecycle reconciliation")
+        // 8. Camera EV bias persistence & hardware clamping across lens switches.
+        precondition(abs(CameraService.clampedExposureBias(1.3, min: -2, max: 2) - 1.3) < 1e-5)
+        precondition(abs(CameraService.clampedExposureBias(3.5, min: -2, max: 2) - 2.0) < 1e-5)
+        precondition(abs(CameraService.clampedExposureBias(-2.5, min: -1.5, max: 2) - (-1.5)) < 1e-5)
+
+        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, exposure bias clamping, and CameraModel lifecycle reconciliation")
     }
 }

@@ -7879,6 +7879,22 @@
         }
       }
     },
+    "library.filter.edited": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已编辑"
+          }
+        }
+      }
+    },
     "library.filter.rendered": {
       "comment": "Library filter for non-RAW images, including JPEG and HEIF. Not a rendering-progress status.",
       "extractionState": "manual",
@@ -7893,6 +7909,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "非 RAW"
+          }
+        }
+      }
+    },
+    "library.filter.starred": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starred"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已标星"
           }
         }
       }
@@ -8183,6 +8215,70 @@
         }
       }
     },
+    "library.sort": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排序"
+          }
+        }
+      }
+    },
+    "library.sort.added": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date Added"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按添加时间"
+          }
+        }
+      }
+    },
+    "library.sort.captured": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date Captured"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按拍摄时间"
+          }
+        }
+      }
+    },
+    "library.star": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标星"
+          }
+        }
+      }
+    },
     "library.today": {
       "comment": "Library interface text.",
       "extractionState": "manual",
@@ -8197,6 +8293,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天"
+          }
+        }
+      }
+    },
+    "library.unstar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unstar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消标星"
           }
         }
       }

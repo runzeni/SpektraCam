@@ -170,6 +170,13 @@ struct PhotoThumbnail: View {
             .overlay(alignment: .topLeading) {
                 if showsBadges && photo.isRAW { PhotoBadge(text: "RAW").padding(6) }
             }
+            .overlay(alignment: .bottomLeading) {
+                if showsBadges && photo.isStarred {
+                    PhotoBadge(symbol: "star.fill", compact: true)
+                        .accessibilityIdentifier("photo.badge.starred")
+                        .padding(6)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if showsBadges && photo.hasEdits {
                     PhotoBadge(symbol: PhotoBadge.editedSymbol).padding(6)

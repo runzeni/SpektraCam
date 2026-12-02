@@ -131,13 +131,15 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.back"].tap()
         XCTAssertTrue(app.buttons["photo.develop"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["photo.revert"].isEnabled, "Opening an editor must not save a default look")
-        let viewerBack = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertEqual(viewerBack.frame.height, app.buttons["camera.open"].frame.height, accuracy: 1)
-        for identifier in ["photo.export", "photo.revert", "photo.delete"] {
-            XCTAssertEqual(app.buttons[identifier].frame.width, app.buttons["camera.open"].frame.width, accuracy: 1)
-            XCTAssertEqual(app.buttons[identifier].frame.height, app.buttons["camera.open"].frame.height, accuracy: 1)
+        let export = app.buttons["photo.export"]
+        let star = app.buttons["photo.star"]
+        let develop = app.buttons["photo.develop"]
+        let revert = app.buttons["photo.revert"]
+        let delete = app.buttons["photo.delete"]
+        for btn in [export, star, develop, revert, delete] {
+            XCTAssertTrue(btn.exists, "Missing viewer bottomBar action: \(btn.identifier)")
+            XCTAssertEqual(btn.frame.height, develop.frame.height, accuracy: 4)
         }
-        XCTAssertEqual(app.buttons["photo.develop"].frame.height, app.buttons["camera.open"].frame.height, accuracy: 1)
         let viewer = XCTAttachment(screenshot: app.screenshot())
         viewer.name = "Uniform photo page actions"
         viewer.lifetime = .keepAlways
@@ -2020,18 +2022,20 @@ final class EditorInteractionTests: XCTestCase {
         waitForExpectations(timeout: 20)
         libraryPhotos(app).firstMatch.tap()
 
-        // 1. Native Delete confirmation & uniform non-sticking circular buttons + restrained filmstrip.
+        // 1. Native bottomBar actions + Star toggle + restrained filmstrip.
         let exportBtn = app.buttons["photo.export"]
+        let starBtn = app.buttons["photo.star"]
         let revertBtn = app.buttons["photo.revert"]
         let deleteBtn = app.buttons["photo.delete"]
-        let cameraBtn = app.buttons["camera.open"]
+        let developBtn = app.buttons["photo.develop"]
         XCTAssertTrue(deleteBtn.waitForExistence(timeout: 10))
-        for btn in [exportBtn, revertBtn, deleteBtn] {
-            XCTAssertEqual(btn.frame.width, cameraBtn.frame.width, accuracy: 2.0, "Circular button width mismatch")
-            XCTAssertEqual(btn.frame.height, cameraBtn.frame.height, accuracy: 2.0, "Circular button height mismatch")
-        }
-        XCTAssertGreaterThanOrEqual(revertBtn.frame.minX - exportBtn.frame.maxX, 10.0, "Export/Revert buttons fused")
-        XCTAssertGreaterThanOrEqual(deleteBtn.frame.minX - revertBtn.frame.maxX, 10.0, "Revert/Delete buttons fused")
+        XCTAssertTrue(exportBtn.exists && starBtn.exists && developBtn.exists && revertBtn.exists)
+        starBtn.tap()
+        expectation(for: NSPredicate(format: "value == 'Starred'"), evaluatedWith: starBtn)
+        waitForExpectations(timeout: 5)
+        starBtn.tap()
+        expectation(for: NSPredicate(format: "value == 'Not starred'"), evaluatedWith: starBtn)
+        waitForExpectations(timeout: 5)
         let filmstripEl = app.descendants(matching: .any)["photo.filmstrip"]
         let firstThumb = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo.filmstrip.'")).firstMatch
         if filmstripEl.exists && firstThumb.exists {

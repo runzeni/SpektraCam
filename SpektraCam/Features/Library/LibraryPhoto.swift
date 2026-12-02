@@ -77,14 +77,35 @@ nonisolated enum LibrarySchemaV3: VersionedSchema {
     }
 }
 
+nonisolated enum LibrarySchemaV4: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(4, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [
+            LibrarySchemaV1.Record.self,
+            LibrarySchemaV2.PhotosSource.self,
+            LibrarySchemaV3.DeletedRecord.self,
+            StarredRecord.self,
+        ]
+    }
+    @Model final class StarredRecord {
+        @Attribute(.unique) var photoID: UUID
+        var starredAt: Date
+        init(photoID: UUID, starredAt: Date) {
+            self.photoID = photoID
+            self.starredAt = starredAt
+        }
+    }
+}
+
 nonisolated enum LibraryMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self]
+        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self]
     }
     static var stages: [MigrationStage] {
         [
             .lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
             .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
+            .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
         ]
     }
 }
@@ -130,6 +151,7 @@ nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
     }
     var renderKey = "original"
     var locationName: String? = nil
+    var isStarred: Bool = false
     private(set) var hasFilmEdge: Bool
     private(set) var usesSurfaceRenderCache: Bool
     var isEphemeralPreview = false
@@ -138,7 +160,7 @@ nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
         id: UUID, filename: String, fileExtension: String, contentHash: String,
         isRAW: Bool, importedAt: Date, metadata: PhotoMetadata,
         recipeData: Data? = nil, renderKey: String = "original", locationName: String? = nil,
-        isEphemeralPreview: Bool = false
+        isStarred: Bool = false, isEphemeralPreview: Bool = false
     ) {
         self.id = id
         self.filename = filename
@@ -150,6 +172,7 @@ nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
         self.recipeData = recipeData
         self.renderKey = renderKey
         self.locationName = locationName
+        self.isStarred = isStarred
         self.hasFilmEdge = Self.containsFilmEdge(recipeData)
         self.usesSurfaceRenderCache = Self.containsSurfaceRender(recipeData)
         self.isEphemeralPreview = isEphemeralPreview
@@ -180,17 +203,42 @@ nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
 
 nonisolated enum LibraryFilter: String, CaseIterable, Identifiable {
     case all = "All"
+    case starred = "Starred"
+    case edited = "Edited"
     case raw = "RAW"
     case rendered = "Rendered"
     var title: String {
         switch self {
         case .all: String(localized: "library.filter.all", defaultValue: "All")
+        case .starred: String(localized: "library.filter.starred", defaultValue: "Starred")
+        case .edited: String(localized: "library.filter.edited", defaultValue: "Edited")
         case .raw: "RAW"
         case .rendered: String(localized: "library.filter.rendered", defaultValue: "Rendered")
         }
     }
     var id: Self { self }
     func includes(_ photo: LibraryPhoto) -> Bool {
-        self == .all || (self == .raw ? photo.isRAW : !photo.isRAW)
+        switch self {
+        case .all: true
+        case .starred: photo.isStarred
+        case .edited: photo.hasEdits
+        case .raw: photo.isRAW
+        case .rendered: !photo.isRAW
+        }
+    }
+}
+
+nonisolated enum LibrarySortOrder: String, CaseIterable, Identifiable, Sendable {
+    case dateCaptured = "captured"
+    case dateAdded = "added"
+    static let storageKey = "library.sortOrder"
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .dateCaptured:
+            String(localized: "library.sort.captured", defaultValue: "Date Captured")
+        case .dateAdded:
+            String(localized: "library.sort.added", defaultValue: "Date Added")
+        }
     }
 }

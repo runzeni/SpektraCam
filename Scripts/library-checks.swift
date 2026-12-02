@@ -901,7 +901,7 @@ import UniformTypeIdentifiers
         // Store opaque recipe directly in V1.Record for compatibility testing using a fresh store.
         let opaqueRoot = base.appendingPathComponent("OpaqueRoot")
         let opaqueCache = base.appendingPathComponent("OpaqueCache")
-        let opaqueSchema = Schema(versionedSchema: LibrarySchemaV3.self)
+        let opaqueSchema = Schema(versionedSchema: LibrarySchemaV4.self)
         let opaqueCfg = ModelConfiguration(
             "Library", schema: opaqueSchema, url: opaqueRoot.appendingPathComponent("Library.store"),
             cloudKitDatabase: .none)
@@ -947,5 +947,21 @@ import UniformTypeIdentifiers
         try await lib!.purge([pFiles.id])
         precondition(lib!.deletedPhotos.isEmpty && !FileManager.default.fileExists(atPath: lib!.files.sourceURL(pFilesSnap).path))
         print("PASS: 30-day Recently Deleted retention, chronological recover, atomic pending edit flush, rollback, 30d clock expiry, duplicate policy, opaque recipe survival & V3 migration")
+
+        // V4 StarredRecord + expanded LibraryFilter + LibrarySortOrder verification.
+        let reimported = try await lib!.importPhoto(filesURL, now: clock.addingTimeInterval(60))
+        precondition(lib!.photos.count == 2)
+        let firstID = lib!.photos[0].id
+        let toggled = try lib!.toggleStar(for: firstID)
+        precondition(toggled && lib!.photo(firstID)?.isStarred == true)
+        precondition(lib!.filteredPhotos(.starred).map(\.id) == [firstID])
+        let addedDesc = lib!.grouped(for: .all, sortOrder: .dateAdded).sections.first?.photos.map(\.id) ?? []
+        precondition(addedDesc.count == 2 && addedDesc.first == reimported.id)
+        lib = nil
+        lib = try PhotoLibrary(root: libRoot, cache: libCache, modelDirectory: dataDirectory, now: { clock })
+        precondition(lib!.photo(firstID)?.isStarred == true, "StarredRecord did not persist across relaunch")
+        try lib!.setStarred(false, for: [firstID])
+        precondition(lib!.filteredPhotos(.starred).isEmpty)
+        print("PASS: V4 StarredRecord persistence, LibraryFilter (.starred/.edited), and LibrarySortOrder (.dateCaptured/.dateAdded)")
     }
 }

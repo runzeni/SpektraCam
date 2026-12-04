@@ -304,7 +304,7 @@ import UniformTypeIdentifiers
         let bothID = try await library!.formulae.add(editedFile, conflict: .keepBoth)
         precondition(bothID != sharedID && library!.formulae.items.count == 4)
         _ = try await library!.formulae.add(editedFile)
-        precondition(library!.formulae.formula(sharedID)?.name == "Shared again" && library!.formulae.items.count == 4)
+        precondition(library!.formulae.formula(sharedID)?.name == "Shared again_1" && library!.formulae.items.count == 4)
         precondition(library!.formulae.lutIdentifiers == [Formula.hash(sharedCube)])
         let otherLUT = Formula.LUT(id: String(repeating: "e", count: 64), name: "Other", size: 17)
         try await library!.formulae.replaceLUT(in: sharedID, Formula.hash(sharedCube), with: otherLUT)
@@ -318,7 +318,7 @@ import UniformTypeIdentifiers
         try await library!.formulae.replaceLUT(in: sharedID, otherLUT.id, with: plainLUT)
         let toShare = library!.formulae.formula(sharedID)!
         let plain = try library!.formulae.file(toShare).export()
-        precondition(plain.lastPathComponent == "Shared again.rnformula")
+        precondition(plain.lastPathComponent == "Shared again_1.rnformula")
         let plainData = try Data(contentsOf: plain)
         precondition(Formula.attachments(in: plainData).isEmpty, "LUT files were shared without being asked for")
         let plainRead = try Formula(data: plainData)
@@ -964,28 +964,71 @@ import UniformTypeIdentifiers
         precondition(lib!.filteredPhotos(.starred).isEmpty)
         print("PASS: V4 StarredRecord persistence, LibraryFilter (.starred/.edited), and LibrarySortOrder (.dateCaptured/.dateAdded)")
 
-        // Built-in starter formulae, duplicate-to-user copy, and AppliedFormula badge tracking.
-        precondition(BuiltInFormulae.all.count == 6, "Expected 6 built-in starter formulae")
+        // Built-in starters are cleared; test user formula conflict disambiguation, in-place update, Frame centering, and badge tracking.
+        precondition(BuiltInFormulae.all.isEmpty, "Expected empty BuiltInFormulae.all")
         try await lib!.formulae.load()
-        precondition(lib!.formulae.builtInItems.count == 6, "Built-in starter formulae did not load")
-        guard let portra = lib!.formulae.allOrdered.first(where: { $0.name == "Portra Everyday" }),
-              let ezCandidate = lib!.photos.first else {
-            preconditionFailure("Missing Portra Everyday built-in or target photo")
+        precondition(lib!.formulae.builtInItems.isEmpty, "Expected no built-in formulae")
+        guard let ezCandidate = lib!.photos.first else {
+            preconditionFailure("Missing target photo")
         }
-        let userDupID = try await lib!.formulae.duplicate(portra.id, name: "Portra Copy")
-        precondition(lib!.formulae.items.contains(where: { $0.id == userDupID }))
-        _ = try await lib!.applyFormula(portra, to: [ezCandidate.id])
+        var sampleRecipe = EditRecipe()
+        sampleRecipe.look.enabled = true
+        sampleRecipe.filmID = "kodak_portra_400"
+        sampleRecipe.printID = "kodak_portra_endura"
+        sampleRecipe.crop.setAspect(.square, imageAspect: 4.0 / 3.0)
+        let savedBase = try await lib!.formulae.save(
+            try Formula(name: "Portra_400", parts: [.look, .frame], from: sampleRecipe, luts: []))
+        precondition(savedBase.name == "Portra_400")
+        let savedConflict1 = try await lib!.formulae.save(
+            try Formula(name: "Portra_400", parts: [.look], from: sampleRecipe, luts: []))
+        precondition(savedConflict1.name == "Portra_400_1", "Expected Portra_400_1, got \(savedConflict1.name)")
+        let dupID = try await lib!.formulae.duplicate(savedConflict1.id)
+        precondition(lib!.formulae.formula(dupID)?.name == "Portra_400_2",
+            "Expected Portra_400_2 on duplicate, got \(lib!.formulae.formula(dupID)?.name ?? "nil")")
+        try await lib!.formulae.setFavorite(savedBase.id, true)
+        var updatedRecipe = sampleRecipe
+        updatedRecipe.tone.contrast = 1.12
+        let updatedBase = try await lib!.formulae.update(
+            try Formula(
+                id: savedBase.id, created: savedBase.created, name: savedBase.name,
+                note: "Updated", parts: [.look, .frame], from: updatedRecipe, luts: []))
+        precondition(updatedBase.id == savedBase.id && updatedBase.name == "Portra_400"
+            && lib!.formulae.favorites.contains(savedBase.id)
+            && lib!.formulae.formula(savedBase.id)?.recipe.tone.contrast == 1.12,
+            "In-place update lost ID, favorite pin, or updated contrast")
+        let keepBothID = try await lib!.formulae.add(try updatedBase.data(), conflict: .keepBoth)
+        precondition(lib!.formulae.formula(keepBothID)?.name == "Portra_400_3",
+            "Keep Both did not disambiguate to Portra_400_3: \(lib!.formulae.formula(keepBothID)?.name ?? "nil")")
+
+        _ = try await lib!.applyFormula(updatedBase, to: [ezCandidate.id])
         var appliedRecipe = try lib!.recipe(ezCandidate.id)!
-        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday",
+        precondition(appliedRecipe.crop.aspect == .square,
+            "Applying Frame formula did not set target crop aspect")
+        if ezCandidate.metadata.width > 0, ezCandidate.metadata.height > 0 {
+            let expectedRect = CropSelection(aspect: .square).resolvedNormalizedRect(
+                imageAspect: CGFloat(ezCandidate.metadata.width) / CGFloat(ezCandidate.metadata.height))
+            precondition(abs(appliedRecipe.crop.normalizedRect.midX - 0.5) < 1e-4
+                && abs(appliedRecipe.crop.normalizedRect.midY - 0.5) < 1e-4
+                && abs(appliedRecipe.crop.normalizedRect.width - expectedRect.width) < 1e-4,
+                "Applying Frame formula did not center normalizedRect on target photo")
+        }
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra_400",
                      "Unexpected appliedFormulaLabel: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
         lib = nil
         lib = try PhotoLibrary(root: libRoot, cache: libCache, modelDirectory: dataDirectory, now: { clock })
         appliedRecipe = try lib!.recipe(ezCandidate.id)!
-        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday",
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra_400",
                      "AppliedFormula did not persist across relaunch")
-        appliedRecipe.temperature = (appliedRecipe.temperature ?? 5500) + 50
-        precondition(appliedRecipe.appliedFormulaLabel == "Portra Everyday •",
+        // Per-shot Exposure/WB and crop pan offset must NOT dirty the applied formula badge.
+        appliedRecipe.temperature = (appliedRecipe.temperature ?? 5500) + 150
+        appliedRecipe.tone.exposureEV = 0.65
+        appliedRecipe.crop.normalizedRect.origin.x = max(0, appliedRecipe.crop.normalizedRect.origin.x - 0.02)
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra_400",
+                     "Per-shot exposure/WB/pan dirtied applied formula badge: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
+        // Editing a Formula-owned control (tint, contrast, or frame aspect) MUST append the dirty dot.
+        appliedRecipe.source.tint = -8
+        precondition(appliedRecipe.appliedFormulaLabel == "Portra_400 •",
                      "Modified recipe did not append dirty indicator: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
-        print("PASS: BuiltInFormulae pack, built-in duplication, and AppliedFormula badge tracking")
+        print("PASS: Formula conflict disambiguation (_1/_2), in-place update, centered Frame application, and AppliedFormula badge tracking")
     }
 }

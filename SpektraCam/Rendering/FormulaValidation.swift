@@ -251,7 +251,7 @@ import UIKit
         let resourcesLoaded = await coldResources.isLoaded
         try require(!resourcesLoaded && dustImage.width > 0, "Cold Original + Clean Print dust unexpectedly loaded spectral/GPU resources")
         let encodedCleanDust = try LibraryPhoto.recipeData(cleanDust)
-        try require(RenderCacheRevision.filmSurface == "v24-distress-" && LibraryPhoto.containsSurfaceRender(encodedCleanDust),
+        try require(RenderCacheRevision.filmSurface == "v35-distress-" && LibraryPhoto.containsSurfaceRender(encodedCleanDust),
             "Clean Print distress missing filmSurface cache invalidation")
         checks.append(String(format: "cold Original+dust %.1fms without loading GPU/spectral resources; cache revision %@", dustMs, RenderCacheRevision.filmSurface))
 
@@ -315,6 +315,31 @@ import UIKit
             "Clean Print comparison reopened Crop or lost 120 6x7 / preFilmEdgeCrop")
         frameSession.cancelRendering()
         checks.append("3:4 -> 120 6x7 -> Clean print -> Film edge preserves layout without reopening Crop")
+
+        // Look + Frame (135 Panorama) formula renders centered identically in Viewer and Editor.
+        var panoEdit = first
+        panoEdit.crop.setAspect(.panorama135, imageAspect: 4.0 / 3.0)
+        let panoFormula = try Formula(name: "XPan Check", parts: [.look, .frame], from: panoEdit, luts: [])
+        let savedPano = try await library.formulae.save(panoFormula)
+        let savedPanoConflict = try await library.formulae.save(
+            try Formula(name: "XPan Check", parts: [.look, .frame], from: panoEdit, luts: []))
+        try require(savedPanoConflict.name == "XPan Check_1", "Conflict save did not produce XPan Check_1")
+        _ = try await library.applyFormula(savedPano, to: [photos[0].id])
+        let viewerPano = try library.recipe(photos[0].id)!
+        let editorPanoSession = EditorSession(
+            photo: imported, recipe: EditorDefaults.originalRecipe(temperature: imported.rawTemperature),
+            luts: library.luts, resources: library.images.resources)
+        editorPanoSession.update(key: "formula.apply") {
+            $0 = savedPano.applied(to: $0, rawTarget: photos[0].isRAW)
+        }
+        try require(
+            viewerPano.crop.aspect == .panorama135 && editorPanoSession.recipe.crop == viewerPano.crop
+                && abs(viewerPano.crop.normalizedRect.midX - 0.5) < 1e-4
+                && abs(viewerPano.crop.normalizedRect.midY - 0.5) < 1e-4,
+            "Frame formula viewer/editor centered crop parity failed")
+        editorPanoSession.cancelRendering()
+        try await library.formulae.remove([savedPano.id, savedPanoConflict.id])
+        checks.append("Frame formula (135 Panorama) centered Viewer/Editor parity and _1 conflict suffix")
     }
 
     private static func maxError(_ a: CGImage, _ b: CGImage) -> Float {

@@ -68,6 +68,7 @@ import OSLog
     private var lastKey = ""
     @ObservationIgnored private var interactionKey: String?
     @ObservationIgnored private var presentationInteractionKey: String?
+    @ObservationIgnored var isDarkroomActive = false
     @ObservationIgnored private var rememberedFilmEdgeLayout: FilmEdgeLayout?
     @ObservationIgnored private var transferredCleanDistress: FilmEdgeDistress?
     @ObservationIgnored private var hasExplicitSurfaceDistress = false
@@ -212,6 +213,18 @@ import OSLog
             if activeGroupPushedUndo {
                 activeGroupPushedUndo = false
                 recipeDidChange?(recipe, true)
+            }
+        }
+    }
+    /// Cancel an active undo group and roll back to the pre-group snapshot without adding to redo.
+    func revertOpenUndoGroup() {
+        guard activeGroupDepth > 0 else { return }
+        activeGroupDepth = 0
+        lastKey = ""
+        if activeGroupPushedUndo {
+            activeGroupPushedUndo = false
+            if let previous = undoStack.popLast() {
+                restoreHistory(previous)
             }
         }
     }
@@ -378,7 +391,7 @@ import OSLog
         hasExplicitSurfaceDistress = next.distress != nil
             || (next.filmEdgeLayout.map { !$0.distress.isUntouchedDefaultLab } ?? false)
         recipeDidChange?(recipe, false)
-        if changedFilm {
+        if changedFilm && !(isDarkroomActive && next.needsDarkroomRender) {
             // Numeric entry, stock changes and switches also deserve a quick first result.
             if interactionKey == nil { scheduleRefinement() }
             renderFilm()
@@ -451,15 +464,13 @@ import OSLog
     }
     /// Native-resolution pixels for the part of the photograph under the Darkroom loupe. Nil when
     /// the edit's route can only be rendered as a whole frame.
-    func loupePatch(_ snapshot: EditRecipe, visible: CGRect) async -> PhotoRenderer.Detail? {
+    func loupePatch(_ snapshot: EditRecipe, visible: CGRect, maximum: Int) async -> PhotoRenderer.Detail? {
         patchTask?.cancel()
         var recipe = snapshot
         recipe.printLayout = recipe.printLayout?.easelOnly
         let renderer = filmRenderer
         let job = Task { () -> PhotoRenderer.Detail? in
-            if recipe.filmEdgeLayout != nil { return try? await renderer.renderEdgeDetail(recipe, visible: visible) }
-            if recipe.activeCleanPrintDistress != nil { return try? await renderer.renderDistressedPrintDetail(recipe, visible: visible) }
-            return try? await renderer.renderDetail(recipe, visible: visible, longEdge: 1_000_000)
+            return try? await renderer.renderDetail(recipe, visible: visible, longEdge: maximum, includeFinishing: true)
         }
         patchTask = job
         return await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
@@ -471,7 +482,16 @@ import OSLog
         var recipe = snapshot
         recipe.printLayout = recipe.printLayout?.easelOnly
         let renderer = filmRenderer
-        let job = Task { try await renderer.renderPresentation(recipe, maximum: maximum) }
+        let job = Task { () -> CGImage in
+            if recipe.filmEdgeLayout != nil {
+                return try await renderer.renderFilmEdge(recipe, maximum: maximum, use: .interactive)
+            }
+            if recipe.activeCleanPrintDistress != nil {
+                return try await renderer.renderDistressedPrint(recipe, maximum: maximum, use: .interactive)
+            }
+            recipe.printLayout = nil
+            return try await renderer.renderPresentation(recipe, maximum: maximum)
+        }
         loupeTask = job
         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }
@@ -479,6 +499,11 @@ import OSLog
     func resumeAfterExport() {
         scheduleRefinement()
         renderFilmIfNeeded()
+    }
+    func suspendForBackground() {
+        cancelRendering()
+        filmRenderFailed = false
+        renderFailed = false
     }
     func undo() {
         guard let previous = undoStack.popLast() else { return }

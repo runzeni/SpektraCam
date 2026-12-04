@@ -6,15 +6,15 @@ struct BatchExportPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: BatchExportModel
-    @AppStorage("export.size") private var storedSize = PhotoExporter.Size.original.rawValue
-    /// Photos differ in paper, so a batch offers native, long edge and percent sizes.
+    @AppStorage(PhotoExporter.sizeStorageKey) private var storedSize = PhotoExporter.Size.original.rawValue
+    /// Photos differ in paper, so a batch offers Full/L/M/S, long edge and percent sizes.
     private var size: PhotoExporter.Size {
         let chosen = PhotoExporter.Size(rawValue: storedSize) ?? .original
         if case .print = chosen { return .original }
         return chosen
     }
     @AppStorage(PhotoExporter.formatStorageKey) private var format = PhotoExporter.Format.jpeg
-    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = 1.0
+    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = PhotoExporter.QualityPreset.high.rawValue
     @State private var sharing = false
 
     init(items: [BatchExportItem], library: PhotoLibrary) {

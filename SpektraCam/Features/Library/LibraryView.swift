@@ -35,8 +35,17 @@ struct LibraryView: View {
     @State private var pasteTargets: Set<UUID> = []
     @State private var showPasteLook = false
     @State private var systemVerticalBar = false
+    @State private var navBarMargin: CGFloat? = nil
+    @State private var galleryWidth: CGFloat = 393
     @State private var editorRoutes: [UUID: EditorRoute] = [:]
     @Environment(\.openCamera) private var openCamera
+    private var outerMargin: CGFloat {
+        if systemVerticalBar { return 16 }
+        if let navBarMargin { return navBarMargin }
+        return WorkspaceGrid.defaultOuterMargin(
+            width: galleryWidth, systemVerticalBar: systemVerticalBar,
+            isPad: UIDevice.current.userInterfaceIdiom == .pad)
+    }
     private struct EditorRoute {
         let session: EditorSession
         let photoID: UUID
@@ -89,17 +98,28 @@ struct LibraryView: View {
             gallery
                 .overlay(alignment: .bottomTrailing) {
                     CameraButton(prominent: true)
-                        .padding(.trailing, 26).padding(.bottom, 12)
+                        .padding(
+                            .trailing,
+                            systemVerticalBar ? 16 : (horizontalSizeClass == .regular ? 8 : 26)
+                        )
+                        .padding(.bottom, systemVerticalBar ? 16 : 12)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if width > 0 { galleryWidth = width }
+                }
+                .onNavigationBarMargin { navBarMargin = $0 }
                 .onSystemVerticalBar { systemVerticalBar = $0 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    VStack(spacing: 2) {
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 6) {
                         if let undo = library.pasteUndo {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 Text(
                                     String(
                                         localized: "look.pasted_count",
-                                        defaultValue: "Look applied to \(undo.count) photos"))
+                                        defaultValue: "Look applied to \(undo.count) photos")
+                                )
+                                .font(.footnote)
+                                .lineLimit(1)
                                 Button(String(localized: "editor.undo", defaultValue: "Undo")) {
                                     working = true
                                     Task {
@@ -110,11 +130,15 @@ struct LibraryView: View {
                                     }
                                 }
                                 .capsuleActionButton()
-                                .disabled(working).accessibilityIdentifier("library.look.undo")
+                                .disabled(working)
+                                .accessibilityIdentifier("library.look.undo")
                             }
-                            .padding(.top, 6)
+                            .padding(.leading, 14)
+                            .padding(.trailing, 6)
+                            .padding(.vertical, 5)
+                            .adaptiveGlassCapsule(interactive: true)
                         }
-                        Text(
+                        let countLabel = Text(
                             selecting
                                 ? String(
                                     localized: "library.selected",
@@ -123,10 +147,19 @@ struct LibraryView: View {
                                     localized: "library.photo_count",
                                     defaultValue: "\(visible.count) photos")
                         )
-                        .foregroundStyle(.secondary).padding(.vertical, 6)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .allowsHitTesting(false)
                         .accessibilityIdentifier("library.count")
+                        if visible.isEmpty {
+                            countLabel
+                        } else {
+                            countLabel.adaptiveGlassCapsule()
+                        }
                     }
-                    .font(.footnote).frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
                 }
                 .sheet(isPresented: $showInformation, onDismiss: {
                     if importFilesAfterInfo {
@@ -368,12 +401,15 @@ struct LibraryView: View {
                                 localized: "library.delete_confirm",
                                 defaultValue: "Delete \(selection.count) photos?"),
                             isPresented: $confirmDelete,
-                            titleVisibility: .visible
+                            titleVisibility: .hidden
                         ) {
                             Button(
-                                String(
-                                    localized: "library.delete_app_copies",
-                                    defaultValue: "Delete App Copies"), role: .destructive
+                                selection.count == 1
+                                    ? String(localized: "photo.delete_photo", defaultValue: "Delete Photo")
+                                    : String(
+                                        localized: "library.delete_photos_count",
+                                        defaultValue: "Delete \(selection.count) Photos"),
+                                role: .destructive
                             ) {
                                 let ids = selection
                                 working = true
@@ -386,17 +422,6 @@ struct LibraryView: View {
                                     working = false
                                 }
                             }
-                        } message: {
-                            let linkedCount = selection.filter { library.applePhotosIDs.contains($0) }.count
-                            Text(
-                                linkedCount > 0
-                                    ? String(
-                                        localized: "library.delete_message",
-                                        defaultValue: "Moves selected app copies to Recently Deleted for 30 days. Apple Photos originals stay.")
-                                    : String(
-                                        localized: "library.delete_app_only_message",
-                                        defaultValue: "Moves selected photos to Recently Deleted for 30 days.")
-                            )
                         }
                     }
                 }
@@ -541,6 +566,8 @@ struct LibraryView: View {
                     ),
                     columnTiers: columnTiers,
                     scrollRevision: scrollRevision,
+                    headerHorizontalInset: outerMargin,
+                    bottomContentPadding: library.pasteUndo != nil ? 88 : 52,
                     dayTitle: dayTitle,
                     onTapPhoto: { id in
                         if selecting {
@@ -578,6 +605,7 @@ struct LibraryView: View {
                         }
                     }
                 )
+                .ignoresSafeArea(edges: .vertical)
                 .onAppear {
                     if handledCameraRequest != scrollToLatestRequest {
                         scrollRevision += 1

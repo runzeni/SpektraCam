@@ -214,14 +214,16 @@ import Foundation
             precondition(data[1000 * mask.bytesPerRow + 1500] == 255 && data[1000 * mask.bytesPerRow] < 40, "Blade mask interior or edge wrong")
             return (crossings.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(crossings.count)).squareRoot()
         }
-        let precise = spread(.precise), natural = spread(.natural), worn = spread(.worn)
+        let precise = spread(.precise), natural = spread(.natural), rough = spread(.rough)
         // 3000 px per 36 mm: natural wear of 0.009 mm is under a pixel of wander along the blade.
-        precondition(precise < natural && natural < worn && natural > 0.1 && natural < 3,
-                     "Blade wear \(precise) / \(natural) / \(worn) px")
+        precondition(precise < natural && natural < rough && natural > 0.1 && natural < 3,
+                     "Blade wear \(precise) / \(natural) / \(rough) px")
+        let decodedLegacyBlade = try JSONDecoder().decode(Easel.Kind.self, from: Data(#""worn""#.utf8))
+        precondition(decodedLegacyBlade == .rough, "Legacy worn easel blade should decode to .rough")
         let a = Easel.mask(width: 900, height: 600, magnification: 4, kind: .natural, seed: 3)!
         let b = Easel.mask(width: 900, height: 600, magnification: 4, kind: .natural, seed: 3)!
         precondition(a.dataProvider!.data! as Data == b.dataProvider!.data! as Data, "Blade mask not deterministic")
-        print("Blade wander (px sd at 3000 px): precise \(precise), natural \(natural), worn \(worn)")
+        print("Blade wander (px sd at 3000 px): precise \(precise), natural \(natural), rough \(rough)")
         checkCleanPrintDistress()
     }
     static func pixels(_ image: CGImage) -> [UInt8] {
@@ -473,30 +475,71 @@ import Foundation
     }
 
     static func checkDateBack(dataDirectory: URL) throws {
-        var resourcesURL = dataDirectory
-        if !FileManager.default.fileExists(atPath: resourcesURL.appendingPathComponent("StockProfiles.json").path) {
-            resourcesURL = dataDirectory.appendingPathComponent("SpektraCam/Data")
-        }
-        let library: ModelLibrary? = try? ModelLibrary(directory: resourcesURL)
+        let library = try ModelLibrary(directory: dataDirectory.appendingPathComponent("ModelData"))
+        precondition(DateBackConfig().style == .autoboySquare)
+        precondition(DateBackConfig().ledTone == .yellow586nm)
+        precondition(DateBackConfig().corner == .bottomRight)
+        precondition(DateBackConfig.Corner.allCases == [.bottomLeft, .bottomRight])
+        precondition(DateBackConfig().resolvedStylesAvailable(for: nil) == [.autoboySquare, .dotMatrix5x7, .micro7Seg, .classic7Seg])
+        precondition(DateBackConfig().scale == 1.0)
+        precondition(DateBackConfig.scaleRange == 0.60...1.60)
+        precondition(DateBackConfig.Style.dotMatrix5x7.nominalHeightMm < DateBackConfig.Style.rebate135EXIF.nominalHeightMm)
+        precondition(DateBackConfig.Style.rebate135EXIF.nominalHeightMm < DateBackConfig.Style.micro7Seg.nominalHeightMm)
+        precondition(DateBackConfig.Style.micro7Seg.nominalHeightMm < DateBackConfig.Style.autoboySquare.nominalHeightMm)
+        precondition(DateBackConfig.Style.autoboySquare.nominalHeightMm < DateBackConfig.Style.classic7Seg.nominalHeightMm)
+        precondition(DateBackConfig.Style.classic7Seg.nominalHeightMm < DateBackConfig.Style.rebate120EXIF.nominalHeightMm)
+        let legacyJSON = Data("{\"enabled\":true,\"style\":\"classic_7seg\",\"glow\":0.6}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(DateBackConfig.self, from: legacyJSON)
+        precondition(decodedLegacy.style == .classic7Seg && decodedLegacy.scale == 1.0)
+        let reencoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decodedLegacy)) as! [String: Any]
+        precondition(reencoded["glow"] == nil, "Legacy glow field should not persist")
+        precondition(abs(FilmEdgeGeometry.effectiveScratchAmount(0.10) - 0.05) < 1e-12)
+        precondition(abs(FilmEdgeGeometry.effectiveScratchAmount(1) - 0.70) < 1e-12)
 
-        // 1. Spectral LED emission ratios (612 nm orange-red: R > G > B).
+        // 1. Rear-of-film spectral LED emission ratios (C-41 base mask + Carey Lea: R > G > B).
         let weights = DateBackRenderer.spectralWeights(tone: .orangeRed612nm, library: library, filmID: "kodak_portra_400")
-        precondition(weights.x > weights.y && weights.y > weights.z && weights.x > 0.5,
+        precondition(weights != DateBackRenderer.sRGBWeights(tone: .orangeRed612nm)
+                     && weights.x > weights.y && weights.y > weights.z && weights.x > 0.5,
                      "Unexpected 612 nm spectral weights: \(weights)")
 
-        // 2. Portable copy strips per-photo overrideDate across LookClip and Formula.
+        // 2. Auto-pairing, Kanji fixed-slot kerning (11月 vs  1月), and portable Copy stripping.
         var db = DateBackConfig()
-        db.enabled = true
-        db.style = .dotMatrix5x7
-        db.content = .autoboyCaption
+        db.selectImprintKind(.caption)
+        precondition(db.style == .autoboySquare && db.ledTone == .yellow586nm,
+                     "Caption mode should auto-pair Autoboy square + 586 nm Yellow")
+        db.autoboyPhrase = .iHeartYou
+        precondition(db.formattedText(captureDate: nil, metadata: nil) == "♡ I ♥ YOU ♡")
         db.autoboyPhrase = .iLoveYou
         db.overrideDate = Date(timeIntervalSince1970: 1_700_000_000)
-        precondition(db.formattedText(captureDate: nil, metadata: nil) == "♡I LOVE YOU♡")
+        precondition(db.formattedText(captureDate: nil, metadata: nil) == "♥ I LOVE YOU ♥")
+
+        var kanjiNov = DateBackConfig()
+        kanjiNov.selectStyle(.dotMatrix5x7)
+        kanjiNov.selectDateContent(.kanjiYYMMDD)
+        let novDate = Date(timeIntervalSince1970: 1_637_625_600) // 2021-11-23 UTC
+        let janDate = Date(timeIntervalSince1970: 1_642_896_000) // 2022-01-23 UTC
+        let utc = TimeZone(secondsFromGMT: 0)!
+        precondition(kanjiNov.formattedDateString(mode: .kanjiYYMMDD, captureDate: novDate, timeZone: utc) == "'21年11月23日")
+        precondition(kanjiNov.formattedDateString(mode: .kanjiYYMMDD, captureDate: janDate, timeZone: utc) == "'22年 1月23日")
+        let novPlan = DateBackPlan.imageSpace(
+            config: kanjiNov, recipe: EditRecipe(), sourceSize: CGSize(width: 3600, height: 2400),
+            captureDate: novDate, metadata: nil, library: library, filmID: "kodak_gold_200")!
+        kanjiNov.overrideDate = Date(timeIntervalSince1970: 1_642_896_000)
+        let janPlan = DateBackPlan.imageSpace(
+            config: kanjiNov, recipe: EditRecipe(), sourceSize: CGSize(width: 3600, height: 2400),
+            captureDate: janDate, metadata: nil, library: library, filmID: "kodak_gold_200")!
+        precondition(abs(novPlan.boxes[0].widthMm - janPlan.boxes[0].widthMm) < 1e-6,
+                     "Fixed-slot Kanji kerning width mismatch: Nov=\(novPlan.boxes[0].widthMm) vs Jan=\(janPlan.boxes[0].widthMm)")
+
         var recipe = EditRecipe()
         recipe.dateBack = db
         let clip = LookClip(recipe)
         precondition(clip.recipe.dateBack?.overrideDate == nil && clip.recipe.dateBack?.enabled == true)
         precondition(clip.recipe.dateBack?.autoboyPhrase == .iLoveYou)
+        precondition(DateBackConfig.AutoboyPhrase.haiCheese.stampText == "はい!! チーズ")
+        precondition(DateBackConfig.AutoboyPhrase.omedetou.stampText == "♥お・め・で・と・う♥")
+        precondition(abs(novPlan.colAspect - 1.10) < 1e-9 && abs(novPlan.boxes[0].widthMm - (59.0 / 7.0 * 1.10 * novPlan.charHeightMm)) < 1e-5,
+                     "Unexpected Gen 3 Kanji layout metrics: colAspect=\(novPlan.colAspect) width=\(novPlan.boxes[0].widthMm)")
 
         // 3. Linear exposure injection writes non-zero warm exposure strictly inside corner stamp bounds.
         let w = 240, h = 160
@@ -518,6 +561,21 @@ import Foundation
         }
         precondition(maxDeltaR > 0.3 && maxDeltaR > maxDeltaB * 2,
                      "Expected localized orange-red LED stamp exposure: dR=\(maxDeltaR) dB=\(maxDeltaB)")
+
+        // Scale slider monotonically changes stamp coverage area.
+        func litPixels(scale: Double) throws -> Int {
+            var cfg = db
+            cfg.scale = scale
+            let out = try DateBackRenderer.exposeLinear(
+                input, config: cfg, recipe: recipe, captureDate: Date(timeIntervalSince1970: 1_767_225_600),
+                metadata: nil, library: library, sceneExposureScale: 1.0, isLinearScene: true)
+            return out.pixels.reduce(0) { $0 + ($1.x - 0.18 > 0.05 ? 1 : 0) }
+        }
+        let litSmall = try litPixels(scale: 0.65)
+        let litDefault = try litPixels(scale: 1.0)
+        let litLarge = try litPixels(scale: 1.50)
+        precondition(litSmall > 20 && litDefault > litSmall && litLarge > litDefault,
+                     "Expected monotonic Size coverage: small=\(litSmall) default=\(litDefault) large=\(litLarge)")
 
         // 4. EXIF rebate style formats PhotoMetadata and imprints onto 135 FilmEdgeGeometry.
         var meta = PhotoMetadata()

@@ -9,18 +9,76 @@ nonisolated struct CropSelection: Codable, Equatable, Sendable {
     var aspect: CropAspect = .original
     var orientation: CropOrientation = .automatic
 
+    init(
+        normalizedRect: CGRect = fullImage,
+        aspect: CropAspect = .original,
+        orientation: CropOrientation = .automatic
+    ) {
+        self.normalizedRect = normalizedRect
+        self.aspect = aspect
+        self.orientation = orientation
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case normalizedRect, aspect, orientation
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        normalizedRect = try values.decodeIfPresent(CGRect.self, forKey: .normalizedRect) ?? Self.fullImage
+        var decodedOrientation = try values.decodeIfPresent(CropOrientation.self, forKey: .orientation) ?? .automatic
+        let rawAspect = try values.decodeIfPresent(String.self, forKey: .aspect) ?? CropAspect.original.rawValue
+        switch rawAspect {
+        case "3:4":
+            aspect = .fourThree
+            if decodedOrientation == .automatic { decodedOrientation = .portrait }
+        case "2:3":
+            aspect = .threeTwo
+            if decodedOrientation == .automatic { decodedOrientation = .portrait }
+        case "9:16":
+            aspect = .sixteenNine
+            if decodedOrientation == .automatic { decodedOrientation = .portrait }
+        default:
+            aspect = CropAspect(rawValue: rawAspect) ?? .original
+        }
+        orientation = decodedOrientation
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(normalizedRect, forKey: .normalizedRect)
+        try container.encode(aspect, forKey: .aspect)
+        try container.encode(orientation, forKey: .orientation)
+    }
+
+    /// Resolves automatic orientation against the upright photo's shape.
+    /// Square sources resolve to horizontal (landscape) by default.
+    func resolvedOrientation(imageAspect: CGFloat) -> CropOrientation {
+        switch orientation {
+        case .portrait: .portrait
+        case .landscape: .landscape
+        case .automatic: imageAspect < 1.0 ? .portrait : .landscape
+        }
+    }
+
     func effectiveRatio(imageAspect: CGFloat) -> CGFloat? {
         guard let ratio = aspect.ratio(imageAspect: imageAspect) else { return nil }
-        switch orientation {
-        case .automatic: return ratio
+        switch resolvedOrientation(imageAspect: imageAspect) {
         case .portrait: return min(ratio, 1 / ratio)
-        case .landscape: return max(ratio, 1 / ratio)
+        case .landscape, .automatic: return max(ratio, 1 / ratio)
         }
     }
 
     mutating func setOrientation(_ orientation: CropOrientation, imageAspect: CGFloat) {
+        guard aspect.isRotatable(imageAspect: imageAspect) else { return }
         self.orientation = orientation
-        setAspect(aspect == .free ? .original : aspect, imageAspect: imageAspect)
+        applyCurrentRatio(imageAspect: imageAspect)
+    }
+
+    mutating func toggleOrientation(imageAspect: CGFloat) {
+        guard aspect.isRotatable(imageAspect: imageAspect) else { return }
+        let next: CropOrientation = resolvedOrientation(imageAspect: imageAspect) == .portrait ? .landscape : .portrait
+        setOrientation(next, imageAspect: imageAspect)
     }
 
     mutating func rotateLeft(imageAspect: CGFloat) {
@@ -37,7 +95,14 @@ nonisolated struct CropSelection: Codable, Equatable, Sendable {
 
     mutating func setAspect(_ aspect: CropAspect, imageAspect: CGFloat) {
         self.aspect = aspect
-        guard let ratio = effectiveRatio(imageAspect: imageAspect) else { return }
+        if aspect == .free || aspect == .original || !aspect.isRotatable(imageAspect: imageAspect) {
+            self.orientation = .automatic
+        }
+        applyCurrentRatio(imageAspect: imageAspect)
+    }
+
+    private mutating func applyCurrentRatio(imageAspect: CGFloat) {
+        guard let ratio = effectiveRatio(imageAspect: imageAspect), imageAspect > 0 else { return }
         let normalizedRatio = ratio / imageAspect
         let width = min(1, normalizedRatio)
         let height = width / normalizedRatio
@@ -113,10 +178,97 @@ nonisolated struct CropSelection: Codable, Equatable, Sendable {
         )
     }
 
+    mutating func resizeEdge(
+        from start: CGRect, edge: CropEdge, by delta: CGSize, imageAspect: CGFloat
+    ) {
+        if let ratio = effectiveRatio(imageAspect: imageAspect), imageAspect > 0 {
+            let normalizedRatio = ratio / imageAspect
+            switch edge {
+            case .left, .right:
+                let anchorX = edge == .left ? start.maxX : start.minX
+                let availableW = edge == .left ? anchorX : 1 - anchorX
+                let maximumW = min(availableW, normalizedRatio)
+                let minimumW = min(maximumW, min(0.08, 0.08 * normalizedRatio))
+                let rawW = edge == .left ? (anchorX - (start.minX + delta.width)) : (start.width + delta.width)
+                let width = clamp(rawW, minimumW, maximumW)
+                let height = width / normalizedRatio
+                normalizedRect = CGRect(
+                    x: edge == .left ? anchorX - width : anchorX,
+                    y: clamp(start.midY - height / 2, 0, 1 - height),
+                    width: width, height: height
+                )
+            case .top, .bottom:
+                let anchorY = edge == .top ? start.maxY : start.minY
+                let availableH = edge == .top ? anchorY : 1 - anchorY
+                let maximumH = min(availableH, 1 / normalizedRatio)
+                let minimumH = min(maximumH, min(0.08, 0.08 / normalizedRatio))
+                let rawH = edge == .top ? (anchorY - (start.minY + delta.height)) : (start.height + delta.height)
+                let height = clamp(rawH, minimumH, maximumH)
+                let width = height * normalizedRatio
+                normalizedRect = CGRect(
+                    x: clamp(start.midX - width / 2, 0, 1 - width),
+                    y: edge == .top ? anchorY - height : anchorY,
+                    width: width, height: height
+                )
+            }
+            return
+        }
+
+        var next = start
+        switch edge {
+        case .top:
+            let anchorY = start.maxY
+            let top = clamp(start.minY + delta.height, 0, anchorY - min(0.08, anchorY))
+            next = CGRect(x: start.minX, y: top, width: start.width, height: anchorY - top)
+        case .bottom:
+            let anchorY = start.minY
+            let maxH = 1 - anchorY
+            let height = clamp(start.height + delta.height, min(0.08, maxH), maxH)
+            next = CGRect(x: start.minX, y: anchorY, width: start.width, height: height)
+        case .left:
+            let anchorX = start.maxX
+            let left = clamp(start.minX + delta.width, 0, anchorX - min(0.08, anchorX))
+            next = CGRect(x: left, y: start.minY, width: anchorX - left, height: start.height)
+        case .right:
+            let anchorX = start.minX
+            let maxW = 1 - anchorX
+            let width = clamp(start.width + delta.width, min(0.08, maxW), maxW)
+            next = CGRect(x: anchorX, y: start.minY, width: width, height: start.height)
+        }
+        normalizedRect = next
+    }
+
+    /// Whether this selection carries a named frame ratio worth transferring across photos.
+    /// `.original` (no ratio) and `.free` (arbitrary per-photo box trim) do not travel as a Frame.
+    var hasPortableFrame: Bool {
+        aspect != .original && aspect != .free
+    }
+
+    /// Portable frame definition stripped of per-photo pan/zoom (`normalizedRect = fullImage`)
+    /// and forced to `.automatic` orientation so portrait and landscape targets frame naturally.
+    var portableFrame: Self {
+        guard hasPortableFrame else { return Self() }
+        return Self(normalizedRect: Self.fullImage, aspect: aspect, orientation: .automatic)
+    }
+
+    /// Resolves a portable frame (`normalizedRect == fullImage`) into a centered crop rect
+    /// for an upright image of `imageAspect`; existing explicit rects are preserved as-is.
+    func resolvedNormalizedRect(imageAspect: CGFloat) -> CGRect {
+        if hasPortableFrame && normalizedRect == Self.fullImage && imageAspect > 0 {
+            var resolved = self
+            resolved.setAspect(aspect, imageAspect: imageAspect)
+            return resolved.normalizedRect.intersection(Self.fullImage)
+        }
+        return normalizedRect.intersection(Self.fullImage)
+    }
+
     /// Convert image coordinates to integral pixels, never screen coordinates.
     func pixelRect(in pixelSize: CGSize) -> CGRect {
-        let rect = normalizedRect.intersection(Self.fullImage)
-        guard !rect.isEmpty, !rect.isNull, pixelSize.width >= 1, pixelSize.height >= 1 else {
+        guard pixelSize.width >= 1, pixelSize.height >= 1 else {
+            return .zero
+        }
+        let rect = resolvedNormalizedRect(imageAspect: pixelSize.width / pixelSize.height)
+        guard !rect.isEmpty, !rect.isNull else {
             return .zero
         }
         let width = max(
@@ -142,12 +294,11 @@ nonisolated enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendab
     case free = "Free"
     case original = "Original"
     case square = "1:1"
+    case fiveFour = "5:4"
     case fourThree = "4:3"
-    case threeFour = "3:4"
+    case sevenFive = "7:5"
     case threeTwo = "3:2"
-    case twoThree = "2:3"
     case sixteenNine = "16:9"
-    case nineSixteen = "9:16"
     case cinemaFlat = "1.85:1"
     case cinemaScope = "2.39:1"
     case rollSquare = "120 · 6×6 (square)"
@@ -158,6 +309,9 @@ nonisolated enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendab
     case super8Camera = "Super 8 · camera 5.79×4.01 mm"
     case seventyFivePerf = "70 mm · 5-perf presentation 2.20:1"
     case imaxFifteenPerf = "IMAX 15/70 · presentation 1.43:1"
+    case panorama135 = "135 · Panorama 36×13 mm"
+    case fourteenEleven = "14:11"
+    case isoA4 = "A4"
 
     var id: Self { self }
     var title: String {
@@ -184,7 +338,26 @@ nonisolated enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendab
             String(
                 localized: "crop.aspect.imaxFifteenPerf",
                 defaultValue: "IMAX 15/70 · presentation 1.43:1")
+        case .panorama135:
+            String(
+                localized: "crop.aspect.panorama135",
+                defaultValue: "135 · Panorama 36×13 mm")
+        case .fourteenEleven:
+            String(localized: "crop.aspect.fourteenEleven", defaultValue: "11×14 · print")
+        case .isoA4:
+            String(localized: "crop.aspect.isoA4", defaultValue: "A4 · ISO print")
         default: rawValue
+        }
+    }
+
+    func isRotatable(imageAspect: CGFloat) -> Bool {
+        switch self {
+        case .free, .square, .rollSquare:
+            return false
+        case .original:
+            return abs(imageAspect - 1.0) > 1e-4
+        default:
+            return true
         }
     }
 
@@ -193,12 +366,11 @@ nonisolated enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendab
         case .free: nil
         case .original: imageAspect
         case .square: 1
-        case .fourThree: 4 / 3
-        case .threeFour: 3 / 4
-        case .threeTwo: 3 / 2
-        case .twoThree: 2 / 3
-        case .sixteenNine: 16 / 9
-        case .nineSixteen: 9 / 16
+        case .fiveFour: 5.0 / 4.0
+        case .fourThree: 4.0 / 3.0
+        case .sevenFive: 7.0 / 5.0
+        case .threeTwo: 3.0 / 2.0
+        case .sixteenNine: 16.0 / 9.0
         case .cinemaFlat: 1.85
         case .cinemaScope: 2.39
         case .rollSquare: 1
@@ -209,12 +381,41 @@ nonisolated enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendab
         case .super8Camera: 5.79 / 4.01
         case .seventyFivePerf: 2.20
         case .imaxFifteenPerf: 1.43
+        case .panorama135: 36.0 / 13.0
+        case .fourteenEleven: 14.0 / 11.0
+        case .isoA4: 297.0 / 210.0
         }
     }
 }
 
 nonisolated enum CropOrientation: String, CaseIterable, Codable, Sendable {
     case automatic, portrait, landscape
+}
+
+nonisolated enum CropEdge: String, CaseIterable, Identifiable, Codable, Sendable {
+    case top, bottom, left, right
+    var id: Self { self }
+    var isVerticalAxis: Bool { self == .top || self == .bottom }
+    var title: String {
+        switch self {
+        case .top:
+            String(localized: "crop.edge.top", defaultValue: "Top crop edge")
+        case .bottom:
+            String(localized: "crop.edge.bottom", defaultValue: "Bottom crop edge")
+        case .left:
+            String(localized: "crop.edge.left", defaultValue: "Left crop edge")
+        case .right:
+            String(localized: "crop.edge.right", defaultValue: "Right crop edge")
+        }
+    }
+    func position(in rect: CGRect) -> CGPoint {
+        switch self {
+        case .top: CGPoint(x: rect.midX, y: rect.minY)
+        case .bottom: CGPoint(x: rect.midX, y: rect.maxY)
+        case .left: CGPoint(x: rect.minX, y: rect.midY)
+        case .right: CGPoint(x: rect.maxX, y: rect.midY)
+        }
+    }
 }
 
 nonisolated enum CropCorner: String, CaseIterable, Identifiable, Codable, Sendable {

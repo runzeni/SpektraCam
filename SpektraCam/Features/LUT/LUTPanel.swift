@@ -52,7 +52,9 @@ struct LUTPanel: View {
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("lut.effectsPreset")
                 }
-            }.padding()
+            }
+            .padding(.horizontal, WorkspaceGrid.panelHorizontalPadding)
+            .padding(.vertical, WorkspaceGrid.panelVerticalPadding)
         }
         .sheet(item: $picker) { slot in
             LUTLibraryView(

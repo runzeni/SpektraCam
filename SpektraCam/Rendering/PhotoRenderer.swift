@@ -32,11 +32,14 @@ actor PhotoRenderer {
         }
         var neutralKey: EditRecipe.Source?
         var neutralTemperature: Double?
+        var neutralDateBack: DateBackPlan?
         var neutralImage: CGImage?
         var opticsKey: EditRecipe?
+        var opticsDateBack: DateBackPlan?
         var opticsSize = CGSize.zero
         var opticsImage: CGImage?
         var grainKey: EditRecipe?
+        var grainDateBack: DateBackPlan?
         var grainSize = CGSize.zero
         var grainImages: (CGImage, CGImage)?
         var previousMode: EditRecipe.LookMode?
@@ -45,11 +48,12 @@ actor PhotoRenderer {
         var input: SourceImageRenderer.Input?
         var inputKey: EditRecipe.Source?
         var inputTemperature: Double?
-        var inputRAWBaseline = false
+        var inputUsesAsShot = false
         var inputLookMode: EditRecipe.LookMode?
         var meter: MeteringCore.Image?
         var meteredEV = [String: Double]()
         var filmRecipe: EditRecipe?
+        var filmDateBack: DateBackPlan?
         var filmImage: CGImage?
         var precision: RenderPrecision?
     }
@@ -160,7 +164,7 @@ actor PhotoRenderer {
             preview.baseline = nil
             preview.baselineImage = nil
             preview.input = nil
-            preview.inputRAWBaseline = false
+            preview.inputUsesAsShot = false
             preview.meter = nil
             preview.meteredEV.removeAll()
         }
@@ -169,19 +173,18 @@ actor PhotoRenderer {
     private func previewInput(_ recipe: EditRecipe) throws -> SourceImageRenderer.Input {
         selectInputMode(recipe.inputMode)
         let resolvedTemperature = recipe.temperature ?? initialTemperature
-        let rawUsesBaseline = sourceDescription?.isRAW == true
-            && recipe.inputMode == .spektrafilm
+        let usesAsShotInput = recipe.inputMode == .spektrafilm
             && !recipe.flag("camera.auto_exposure")
         if preview.inputKey == recipe.source, preview.inputTemperature == resolvedTemperature,
-            preview.inputRAWBaseline == rawUsesBaseline, let input = preview.input
+            preview.inputUsesAsShot == usesAsShotInput, let input = preview.input
         {
             return input
         }
         let result: SourceImageRenderer.Input
-        if !rawUsesBaseline, recipe.source == EditRecipe.Source(), resolvedTemperature == initialTemperature {
+        if !usesAsShotInput, recipe.source == EditRecipe.Source(), resolvedTemperature == initialTemperature {
             result = try baselineInput()
         } else {
-            let canReuse = sourceDescription?.isRAW != true
+            let canReuse = sourceDescription?.isRAW != true && !usesAsShotInput
             if canReuse { _ = try baselineInput() }
             result = try SourceImageRenderer.prepare(
                 data: canReuse ? nil : data, fallback: source, recipe: recipe,
@@ -192,7 +195,7 @@ actor PhotoRenderer {
         preview.input = result
         preview.inputKey = recipe.source
         preview.inputTemperature = resolvedTemperature
-        preview.inputRAWBaseline = rawUsesBaseline
+        preview.inputUsesAsShot = usesAsShotInput
         return result
     }
     func render(
@@ -220,14 +223,18 @@ actor PhotoRenderer {
             preview.baseline = nil
             preview.baselineImage = nil
             preview.input = nil
-            preview.inputRAWBaseline = false
+            preview.inputUsesAsShot = false
             preview.filmRecipe = nil
+            preview.filmDateBack = nil
             preview.filmImage = nil
             preview.opticsKey = nil
+            preview.opticsDateBack = nil
             preview.opticsImage = nil
             preview.grainKey = nil
+            preview.grainDateBack = nil
             preview.grainImages = nil
             preview.neutralKey = nil
+            preview.neutralDateBack = nil
             preview.neutralImage = nil
             preview.precision = effectivePrecision
         }
@@ -250,24 +257,19 @@ actor PhotoRenderer {
         let plan = try RenderMemoryBudget.check(
             width: input.width, height: input.height, recipe: recipe)
         if !recipe.look.enabled {
-            let stampedInput: SourceImageRenderer.Input
-            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
-                stampedInput = try DateBackRenderer.exposeLinear(
-                    input, config: dateBack, recipe: recipe, captureDate: captureDate,
-                    metadata: metadata, library: nil, sceneExposureScale: 1.0, isLinearScene: false)
-            } else {
-                stampedInput = input
-            }
-            return try neutralFrame(stampedInput, recipe: recipe)
+            return try neutralFrame(input, recipe: recipe)
         }
         let (library, gpu) = try await renderResources.load()
         try Task.checkCancellation()
         if preview.previousMode != recipe.look.mode {
             preview.filmRecipe = nil
+            preview.filmDateBack = nil
             preview.filmImage = nil
             preview.opticsKey = nil
+            preview.opticsDateBack = nil
             preview.opticsImage = nil
             preview.grainKey = nil
+            preview.grainDateBack = nil
             preview.grainImages = nil
             preview.previousMode = recipe.look.mode
         }
@@ -300,24 +302,45 @@ actor PhotoRenderer {
     /// `finished` asks a tiled render for the final 8-bit image when no grading follows.
     private func filmImage(
         _ input: SourceImageRenderer.Input, pipeline: FilmPipeline, gpu: MetalFilmPipeline,
-        autoExposureEV: Double, edge: FilmEdgeGeometry? = nil, finished: Bool = false,
-        plan: RenderMemoryBudget.Plan? = nil
+        autoExposureEV: Double, edge: FilmEdgeGeometry? = nil, dateBack: DateBackPlan? = nil,
+        finished: Bool = false, plan: RenderMemoryBudget.Plan? = nil
     ) async throws -> CGImage {
         guard let store = try tileStore(input, recipe: pipeline.recipe, edge: edge, plan: plan) else {
             return try await gpu.processImage(
                 input.pixels, width: input.width, height: input.height, pipeline: pipeline,
-                autoExposureEV: autoExposureEV, edge: edge)
+                autoExposureEV: autoExposureEV, edge: edge, dateBack: dateBack)
         }
         let result = try await gpu.processImage(
             store, pipeline: pipeline, autoExposureEV: autoExposureEV, edge: edge,
-            format: finished ? .byte : .working, tiling: plan?.tiling ?? tiling)
+            dateBack: dateBack, format: finished ? .byte : .working, tiling: plan?.tiling ?? tiling)
         return try result.image(
             colorSpace: CGColorSpace(name: finished ? CGColorSpace.sRGB : CGColorSpace.extendedSRGB)!)
     }
+    private func imageDateBackPlan(
+        for recipe: EditRecipe, width: Int, height: Int, library: ModelLibrary?, framed: Bool = false
+    ) -> DateBackPlan? {
+        guard let stamp = recipe.activeDateBack, stamp.isActiveInFrame else { return nil }
+        var placement = recipe
+        if framed {
+            placement.geometry = ImageGeometry()
+            placement.crop = CropSelection()
+        }
+        let filmID = recipe.look.mode == .lut ? recipe.lutEffectsStockID : recipe.filmID
+        return DateBackPlan.imageSpace(
+            config: stamp, recipe: placement,
+            sourceSize: CGSize(width: width, height: height),
+            captureDate: captureDate, metadata: metadata,
+            library: library, filmID: filmID, alreadyOriented: framed)
+    }
     private func neutralFrame(
-        _ input: SourceImageRenderer.Input, recipe: EditRecipe, workingOutput: Bool = false
+        _ input: SourceImageRenderer.Input, recipe: EditRecipe, framed: Bool = false,
+        workingOutput: Bool = false, dateBackOverride: DateBackPlan? = nil, inPlace: Bool = false
     ) throws -> CGImage {
-        let source = try SourceImageRenderer.workingImage(input)
+        let plan = dateBackOverride ?? imageDateBackPlan(
+            for: recipe, width: input.width, height: input.height, library: nil, framed: framed)
+        let stamped = try DateBackRenderer.exposeRegion(
+            input, plan: plan, isLinearScene: false, inPlace: inPlace)
+        let source = try SourceImageRenderer.workingImage(stamped)
         return workingOutput
             ? try ToneRenderer.working(source, tone: recipe.tone)
             : try ToneRenderer.render(source, tone: recipe.tone)
@@ -338,7 +361,7 @@ actor PhotoRenderer {
     private func effectFrames(
         _ input: SourceImageRenderer.Input, recipe: EditRecipe,
         library: ModelLibrary, gpu: MetalFilmPipeline, preview: Bool, state: PreviewState,
-        plan: RenderMemoryBudget.Plan? = nil
+        plan: RenderMemoryBudget.Plan? = nil, dateBack: DateBackPlan? = nil
     ) async throws -> (CGImage, CGImage?, CGImage?) {
         let cache = state
         let physicalFilm = recipe.lutEffectsStockID
@@ -363,6 +386,12 @@ actor PhotoRenderer {
         physical.numbers["camera.film_format_mm"] = recipe.number("camera.film_format_mm")
         physical.monochromeGrain = false
         physical.tone = recipe.tone.rawStage
+        // Optics and grain residuals are derived from the stamped input.
+        if recipe.activeDateBack?.isActiveInFrame == true {
+            physical.dateBack = recipe.dateBack
+            physical.crop = recipe.crop
+            physical.geometry = recipe.geometry.orientationOnly
+        }
         physical.source = recipe.source
         physical.temperature = recipe.temperature
         // Scatter is an energy mixture in RGB. Extrapolating it creates negative edge light.
@@ -373,35 +402,6 @@ actor PhotoRenderer {
             "film_render.halation.active", "camera.diffusion_filter.active",
             "enlarger.diffusion_filter.active",
         ]
-        var optics = physical
-        optics.numbers = optics.numbers.filter { !$0.key.hasPrefix("film_render.grain.") }
-        optics.flags = optics.flags.filter { !$0.key.hasPrefix("film_render.grain.") }
-        optics.flags["film_render.grain.active"] = false
-        let source: CGImage
-        if preview, cache.opticsKey == optics, cache.opticsSize == size, let image = cache.opticsImage {
-            source = image
-        } else {
-            if opticalFlags.contains(where: { optics.flag($0) }) || !optics.tone.rawStage.isIdentity
-            {
-                let pipeline = try await renderResources.pipeline(optics)
-                if let store = try tileStore(input, recipe: pipeline.recipe, plan: plan) {
-                    source = try await gpu.processOptics(
-                        store, pipeline: pipeline, tiling: plan?.tiling ?? tiling
-                    ).image(colorSpace: Self.linear)
-                } else {
-                    source = try await gpu.processOptics(
-                        input.pixels, width: input.width, height: input.height,
-                        pipeline: pipeline)
-                }
-            } else {
-                source = try SourceImageRenderer.workingImage(input)
-            }
-            if preview {
-                cache.opticsKey = optics
-                cache.opticsSize = size
-                cache.opticsImage = source
-            }
-        }
         var grain = physical
         grain.numbers = grain.numbers.filter {
             $0.key.hasPrefix("film_render.grain.") || $0.key == "camera.film_format_mm"
@@ -416,8 +416,11 @@ actor PhotoRenderer {
             if preview {
                 cache.grainImages = nil
                 cache.grainKey = nil
+                cache.grainDateBack = nil
             }
-        } else if preview, cache.grainKey == grain, cache.grainSize == size, let frames = cache.grainImages {
+        } else if preview, cache.grainKey == grain, cache.grainDateBack == dateBack,
+                  cache.grainSize == size, let frames = cache.grainImages
+        {
             noise = frames
         } else {
             let exposure = try exposure(grain, library: library)
@@ -425,19 +428,54 @@ actor PhotoRenderer {
             if let store = try tileStore(input, recipe: pipeline.recipe, plan: plan) {
                 let pair = try await gpu.processGrainPair(
                     store, pipeline: pipeline, autoExposureEV: exposure,
-                    tiling: plan?.tiling ?? tiling)
+                    dateBack: dateBack, tiling: plan?.tiling ?? tiling)
                 noise = try (
                     pair.0.image(colorSpace: Self.linear), pair.1.image(colorSpace: Self.linear)
                 )
             } else {
                 noise = try await gpu.processGrainPair(
                     input.pixels, width: input.width, height: input.height,
-                    pipeline: pipeline, autoExposureEV: exposure)
+                    pipeline: pipeline, autoExposureEV: exposure, dateBack: dateBack)
             }
             if preview {
                 cache.grainKey = grain
+                cache.grainDateBack = dateBack
                 cache.grainSize = size
                 cache.grainImages = noise
+            }
+        }
+        var optics = physical
+        optics.numbers = optics.numbers.filter { !$0.key.hasPrefix("film_render.grain.") }
+        optics.flags = optics.flags.filter { !$0.key.hasPrefix("film_render.grain.") }
+        optics.flags["film_render.grain.active"] = false
+        let source: CGImage
+        if preview, cache.opticsKey == optics, cache.opticsDateBack == dateBack,
+           cache.opticsSize == size, let image = cache.opticsImage
+        {
+            source = image
+        } else {
+            if opticalFlags.contains(where: { optics.flag($0) }) || !optics.tone.rawStage.isIdentity
+            {
+                let pipeline = try await renderResources.pipeline(optics)
+                if let store = try tileStore(input, recipe: pipeline.recipe, plan: plan) {
+                    source = try await gpu.processOptics(
+                        store, pipeline: pipeline, dateBack: dateBack, tiling: plan?.tiling ?? tiling
+                    ).image(colorSpace: Self.linear)
+                } else {
+                    source = try await gpu.processOptics(
+                        input.pixels, width: input.width, height: input.height,
+                        pipeline: pipeline, dateBack: dateBack)
+                }
+            } else {
+                let stamped = try DateBackRenderer.exposeRegion(
+                    input, plan: dateBack, isLinearScene: false, inPlace: !preview)
+                source = try SourceImageRenderer.workingImage(stamped)
+            }
+            if preview {
+                cache.opticsKey = optics
+                cache.opticsDateBack = dateBack
+                cache.opticsSize = size
+                cache.opticsImage = source
             }
         }
         return (source, noise?.0, noise?.1)
@@ -447,27 +485,20 @@ actor PhotoRenderer {
         _ input: SourceImageRenderer.Input, recipe: EditRecipe,
         library: ModelLibrary, gpu: MetalFilmPipeline, preview: Bool, state: PreviewState? = nil,
         framing: (recipe: EditRecipe, footprint: CGRect, size: CGSize, maximum: Int, geometry: FilmEdgeGeometry)? = nil,
-        plan: RenderMemoryBudget.Plan? = nil, workingOutput: Bool = false
+        plan: RenderMemoryBudget.Plan? = nil, workingOutput: Bool = false,
+        dateBackOverride: DateBackPlan? = nil
     ) async throws -> CGImage {
         let cache = state ?? PreviewState(maximum: previewMaximum, cachesIntermediates: cachesIntermediates)
         var recipe = recipe
         recipe.numbers["film_render.halation.scatter_amount"] = min(
             max(recipe.number("film_render.halation.scatter_amount"), 0), 1)
+        let dateBack = dateBackOverride ?? imageDateBackPlan(
+            for: recipe, width: input.width, height: input.height, library: library,
+            framed: framing != nil)
         if recipe.look.mode == .lut {
-            let lutInput: SourceImageRenderer.Input
-            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
-                var stampRecipe = recipe
-                if framing != nil { stampRecipe.crop = CropSelection() }
-                lutInput = try DateBackRenderer.exposeLinear(
-                    input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
-                    metadata: metadata, library: library, sceneExposureScale: 1.0,
-                    isLinearScene: false)
-            } else {
-                lutInput = input
-            }
             let frames = try await effectFrames(
-                lutInput, recipe: recipe, library: library, gpu: gpu, preview: preview, state: cache,
-                plan: plan)
+                input, recipe: recipe, library: library, gpu: gpu, preview: preview, state: cache,
+                plan: plan, dateBack: dateBack)
             let residual: (CGImage, CGImage)? = frames.1.flatMap { dirty in
                 frames.2.map { (dirty, $0) }
             }
@@ -484,34 +515,20 @@ actor PhotoRenderer {
         key.tone = recipe.tone.rawStage
         key.look = EditRecipe.Look()
         let film: CGImage
-        if preview, cache.filmRecipe == key, let cached = cache.filmImage {
+        if preview, cache.filmRecipe == key, cache.filmDateBack == dateBack, let cached = cache.filmImage {
             film = cached
         } else {
             let pipeline = try await renderResources.pipeline(recipe)
             let autoEV = try exposure(recipe, library: library, state: cache)
-            let filmInput: SourceImageRenderer.Input
-            if let dateBack = recipe.activeDateBack, dateBack.isActiveInFrame {
-                var stampRecipe = recipe
-                if framing != nil { stampRecipe.crop = CropSelection() }
-                let scale = pow(
-                    2,
-                    autoEV + recipe.number("camera.exposure_compensation_ev")
-                        + recipe.tone.rawStage.exposureEV)
-                filmInput = try DateBackRenderer.exposeLinear(
-                    input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
-                    metadata: metadata, library: library, sceneExposureScale: scale,
-                    isLinearScene: true)
-            } else {
-                filmInput = input
-            }
             // With nothing to grade afterwards, a tiled render writes the finished 8-bit image.
             film = try await filmImage(
-                filmInput, pipeline: pipeline, gpu: gpu,
-                autoExposureEV: autoEV,
+                input, pipeline: pipeline, gpu: gpu,
+                autoExposureEV: autoEV, dateBack: dateBack,
                 finished: !workingOutput && recipe.mix >= 1 && recipe.tone.outputStage.isIdentity,
                 plan: plan)
             if preview {
                 cache.filmRecipe = key
+                cache.filmDateBack = dateBack
                 cache.filmImage = film
             }
         }
@@ -525,7 +542,7 @@ actor PhotoRenderer {
             let neutral: CGImage
             let resolvedTemperature = recipe.temperature ?? initialTemperature
             if preview, cache.neutralKey == recipe.source, cache.neutralTemperature == resolvedTemperature,
-                let cached = cache.neutralImage
+                cache.neutralDateBack == dateBack, let cached = cache.neutralImage
             {
                 neutral = cached
             } else {
@@ -542,10 +559,13 @@ actor PhotoRenderer {
                     maximum: max(input.width, input.height), sourceType: sourceType,
                     intent: .developedPhoto, description: sourceDescription,
                     decoder: preview ? cache.decoder : nil, allowsStore: !preview)
-                neutral = try SourceImageRenderer.workingImage(developed)
+                let stampedDeveloped = try DateBackRenderer.exposeRegion(
+                    developed, plan: dateBack, isLinearScene: false, inPlace: !preview)
+                neutral = try SourceImageRenderer.workingImage(stampedDeveloped)
                 if preview {
                     cache.neutralKey = recipe.source
                     cache.neutralTemperature = resolvedTemperature
+                    cache.neutralDateBack = dateBack
                     cache.neutralImage = neutral
                 }
             }
@@ -568,15 +588,41 @@ actor PhotoRenderer {
         /// Where the image lies in the displayed (turned and cropped) photo, in unit coordinates.
         let rect: CGRect
     }
-    /// Render only what is on screen, at the resolution the zoom needs. `visible` is the part
-    /// of the displayed photo in view (unit coordinates, origin top left); `longEdge` is how
-    /// many pixels the whole displayed photo's long edge would need at this zoom.
-    /// Wide effects come from a low-resolution capture of the whole frame that is prepared once
-    /// per edit, so panning only pays for the tiles it exposes. Returns nil when the regular
-    /// preview is already sharp enough or the recipe needs the whole-frame route.
-    func renderDetail(_ original: EditRecipe, visible: CGRect, longEdge: Int) async throws -> Detail? {
+    private enum DetailRoute { case photograph, filmEdge, distressedPrint, wholePresentation }
+
+    /// A new saved recipe field requires an explicit decision about region rendering.
+    /// Each specialized renderer can still decline a region for its optics or geometry.
+    private func detailRoute(for recipe: EditRecipe, includeFinishing: Bool) -> DetailRoute {
+        var route = DetailRoute.photograph
+        for key in EditRecipe.CodingKeys.allCases {
+            switch key {
+            case .dateBack:
+                continue // Rendered natively on-GPU (Spektrafilm/LUT optics) and on-CPU (Original/LUT/Mix).
+            case .filmEdgeLayout:
+                if includeFinishing && recipe.filmEdgeLayout != nil { route = .filmEdge }
+            case .distress:
+                if includeFinishing && recipe.activeCleanPrintDistress != nil { route = .distressedPrint }
+            case .source, .tone, .look, .monochromeGrain, .mix, .filmID, .printID, .scanFilm,
+                 .geometry, .crop, .temperature, .numbers, .flags, .choices:
+                continue // Available to the route's own rendering and capability checks.
+            case .printLayout, .filmEdgeSelection, .appliedFormula, .version, .upstreamRevision:
+                continue // Paper is presented around the inspected photo. The remaining fields describe the recipe.
+            }
+        }
+        return route
+    }
+
+    /// Coordinates begin at the top left of the displayed photograph or its finished film strip.
+    func renderDetail(
+        _ original: EditRecipe, visible: CGRect, longEdge: Int, includeFinishing: Bool = false
+    ) async throws -> Detail? {
         try await RenderPrecision.withContext(sourcePrefersDeep: sourcePrefersDeep, use: .output) {
-            try await renderDetailBody(original, visible: visible, longEdge: longEdge)
+            switch detailRoute(for: original, includeFinishing: includeFinishing) {
+            case .wholePresentation: return nil
+            case .filmEdge: return try await renderEdgeDetailBody(original, visible: visible, longEdge: longEdge)
+            case .distressedPrint: return try await renderDistressedPrintDetailBody(original, visible: visible, longEdge: longEdge)
+            case .photograph: return try await renderDetailBody(original, visible: visible, longEdge: longEdge)
+            }
         }
     }
     private func renderDetailBody(
@@ -584,14 +630,28 @@ actor PhotoRenderer {
     ) async throws -> Detail? {
         try Task.checkCancellation()
         syncPrecision()
-        guard let data, original.look.enabled, original.look.mode == .spektrafilm,
-            original.mix >= 1, original.filmEdgeLayout == nil,
+        guard let data, original.filmEdgeLayout == nil,
+            original.activeCleanPrintDistress == nil,
             original.printLayout.map(\.isIdentity) ?? true,
             original.geometry.straightenDegrees == 0
         else { return nil }
         var recipe = original
         recipe.numbers["film_render.halation.scatter_amount"] = min(
             max(recipe.number("film_render.halation.scatter_amount"), 0), 1)
+        let isSpektrafilm = recipe.look.enabled && recipe.look.mode == .spektrafilm
+        if recipe.look.enabled {
+            if isSpektrafilm {
+                guard recipe.mix >= 1 else { return nil }
+            } else {
+                let opticalFlags = [
+                    "film_render.halation.active", "camera.diffusion_filter.active",
+                    "enlarger.diffusion_filter.active", "film_render.grain.active",
+                ]
+                guard !opticalFlags.contains(where: { recipe.flag($0) }),
+                      recipe.tone.rawStage.isIdentity
+                else { return nil }
+            }
+        }
         let nativeWidth = sourceDescription?.width ?? source.width
         let nativeHeight = sourceDescription?.height ?? source.height
         let oriented = recipe.geometry.quarterTurns % 2 == 0
@@ -605,35 +665,17 @@ actor PhotoRenderer {
         while scale / 2 >= wanted { scale /= 2 }
         let maximum = Int(ceil(Double(max(nativeWidth, nativeHeight)) * scale))
         guard maximum > previewMaximum * 5 / 4 else { return nil }
+        let decodeIntent: SourceImageRenderer.Intent = isSpektrafilm ? .sceneLinear : .developedPhoto
         func decode(_ region: SourceImageRenderer.Region?, target: CGSize? = nil, long: Int)
             throws -> SourceImageRenderer.Input
         {
             try SourceImageRenderer.prepare(
                 data: data, fallback: source, recipe: recipe, maximum: long,
-                sourceType: sourceType, intent: .sceneLinear, description: sourceDescription,
+                sourceType: sourceType, intent: decodeIntent, description: sourceDescription,
                 decoder: region == nil ? nil : detailDecoder, targetSize: target, region: region)
         }
         let size = try decode(.measure, long: maximum)
         let width = size.width, height = size.height
-        let tiling = self.tiling
-        let factor = tiling.resolvedFactor(width: width, height: height)
-        let (library, gpu) = try await renderResources.load()
-        let pipeline = try await renderResources.pipeline(recipe)
-        let autoEV = try exposure(recipe, library: library, state: preview)
-        var prepared = try await gpu.prepareRegion(
-            width: width, height: height, factor: factor, pipeline: pipeline,
-            autoExposureEV: autoEV, tiling: tiling, proxy: nil)
-        if prepared == nil {
-            let proxyWidth = (width + factor - 1) / factor, proxyHeight = (height + factor - 1) / factor
-            let proxy = try decode(
-                nil, target: CGSize(width: proxyWidth, height: proxyHeight),
-                long: max(proxyWidth, proxyHeight))
-            try Task.checkCancellation()
-            prepared = try await gpu.prepareRegion(
-                width: width, height: height, factor: factor, pipeline: pipeline,
-                autoExposureEV: autoEV, tiling: tiling, proxy: proxy.pixels)
-        }
-        guard let halo = prepared else { throw PhotoExporter.Failure.render }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let shown = visible.intersection(unit)
         guard !shown.isEmpty else { return nil }
@@ -647,21 +689,61 @@ actor PhotoRenderer {
         let y0 = min(max(Int(floor(from.minY * Double(height))), 0), height - 1)
         let x1 = min(max(Int(ceil(from.maxX * Double(width))), x0 + 1), width)
         let y1 = min(max(Int(ceil(from.maxY * Double(height))), y0 + 1), height)
-        let sx0 = max(0, x0 - halo), sy0 = max(0, y0 - halo)
-        let sx1 = min(width, x1 + halo), sy1 = min(height, y1 + halo)
-        let part = try decode(
-            .rect(x: sx0, y: sy0, width: sx1 - sx0, height: sy1 - sy0), long: maximum)
-        guard let store = part.store else { throw PhotoExporter.Failure.render }
-        try Task.checkCancellation()
-        let key = MetalFilmPipeline.RegionKey(
-            recipe: pipeline.recipe, width: width, height: height, factor: factor,
-            autoExposureEV: autoEV, seed: 0)
-        let result = try await gpu.processRegion(
-            store, origin: (sx0, sy0), region: (x0, y0, x1 - x0, y1 - y0), key: key,
-            pipeline: pipeline)
-        try Task.checkCancellation()
-        let film = try result.image(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!)
-        let finished = try ToneRenderer.render(film, tone: recipe.tone.outputStage)
+        let finished: CGImage
+        if isSpektrafilm {
+            let tiling = self.tiling
+            let factor = tiling.resolvedFactor(width: width, height: height)
+            let (library, gpu) = try await renderResources.load()
+            let pipeline = try await renderResources.pipeline(recipe)
+            let autoEV = try exposure(recipe, library: library, state: preview)
+            let inFramePlan = imageDateBackPlan(
+                for: recipe, width: width, height: height, library: library)
+            var prepared = try await gpu.prepareRegion(
+                width: width, height: height, factor: factor, pipeline: pipeline,
+                autoExposureEV: autoEV, tiling: tiling, dateBack: inFramePlan, proxy: nil)
+            if prepared == nil {
+                let proxyWidth = (width + factor - 1) / factor, proxyHeight = (height + factor - 1) / factor
+                let proxy = try decode(
+                    nil, target: CGSize(width: proxyWidth, height: proxyHeight),
+                    long: max(proxyWidth, proxyHeight))
+                try Task.checkCancellation()
+                prepared = try await gpu.prepareRegion(
+                    width: width, height: height, factor: factor, pipeline: pipeline,
+                    autoExposureEV: autoEV, tiling: tiling, dateBack: inFramePlan,
+                    proxy: proxy.pixels)
+            }
+            guard let halo = prepared else { throw PhotoExporter.Failure.render }
+            let sx0 = max(0, x0 - halo), sy0 = max(0, y0 - halo)
+            let sx1 = min(width, x1 + halo), sy1 = min(height, y1 + halo)
+            let part = try decode(
+                .rect(x: sx0, y: sy0, width: sx1 - sx0, height: sy1 - sy0), long: maximum)
+            guard let store = part.store else { throw PhotoExporter.Failure.render }
+            try Task.checkCancellation()
+            let key = MetalFilmPipeline.RegionKey(
+                recipe: pipeline.recipe, width: width, height: height, factor: factor,
+                autoExposureEV: autoEV, seed: 0, dateBack: inFramePlan)
+            let result = try await gpu.processRegion(
+                store, origin: (sx0, sy0), region: (x0, y0, x1 - x0, y1 - y0), key: key,
+                pipeline: pipeline)
+            try Task.checkCancellation()
+            let film = try result.image(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!)
+            finished = try ToneRenderer.render(film, tone: recipe.tone.outputStage)
+        } else {
+            let part = try decode(
+                .rect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), long: maximum)
+            let inFramePlan = imageDateBackPlan(
+                for: recipe, width: width, height: height, library: nil)
+            let stamped = try DateBackRenderer.exposeRegion(
+                part, plan: inFramePlan, origin: (x0, y0), fullSize: (width, height),
+                isLinearScene: false, inPlace: true)
+            let working = try SourceImageRenderer.workingImage(stamped)
+            if recipe.look.enabled {
+                finished = try ToneRenderer.render(
+                    working, tone: recipe.tone.outputStage, luts: applications(recipe))
+            } else {
+                finished = try ToneRenderer.render(working, tone: recipe.tone)
+            }
+        }
         guard let image = GeometryRenderer.render(finished, geometry: recipe.geometry.orientationOnly)
         else { throw PhotoExporter.Failure.render }
         let back = recipe.geometry.orientedRect(
@@ -693,6 +775,9 @@ actor PhotoRenderer {
         } else if recipe.activeCleanPrintDistress != nil {
             let caps = exportLongEdges(recipe, size: .longEdge(maximum))
             photograph = try await renderDistressedPrint(recipe, maximum: caps.picture ?? maximum)
+        } else if maximum > previewLimit, data != nil {
+            let caps = exportLongEdges(recipe, size: .longEdge(maximum))
+            photograph = try await outputPhotograph(recipe, pictureMaximum: caps.picture)
         } else {
             let developed = try await render(recipe, maximum: maximum)
             guard let transformed = GeometryRenderer.render(developed, geometry: recipe.geometry),
@@ -712,7 +797,7 @@ actor PhotoRenderer {
     private struct EdgeSourceKey: Equatable {
         let source: EditRecipe.Source, temperature: Double?, footprint: CGRect
         let geometry: ImageGeometry, maximum: Int, size: CGSize
-        let intent: SourceImageRenderer.Intent, rawUsesBaseline: Bool, precision: RenderPrecision
+        let intent: SourceImageRenderer.Intent, usesAsShotInput: Bool, precision: RenderPrecision
     }
     private struct EdgeCentreExposureKey: Equatable {
         let format: FilmEdgeLayout.Format
@@ -762,6 +847,7 @@ actor PhotoRenderer {
         let size: CGSize
         let precision: RenderPrecision
         let exposure: EdgeCentreExposureKey?
+        let dateBack: DateBackPlan?
     }
     private struct GateMaskKey: Equatable {
         let width: Int, height: Int, millimetersPerPixel: Double, portrait: Bool
@@ -803,17 +889,49 @@ actor PhotoRenderer {
         if edgeMasks.count > 3 { edgeMasks.removeFirst() }
         return (values, mask)
     }
-    private func edgeSource(
+    private func stampBurnScene(
+        _ scene: SourceImageRenderer.Input, original: EditRecipe,
+        geometry: FilmEdgeGeometry, bounds: (minX: Double, maxX: Double, minY: Double, maxY: Double),
+        library: ModelLibrary, filmID: String, autoExposureEV: Double, material: EditRecipe,
+        inPlace: Bool
+    ) throws -> SourceImageRenderer.Input {
+        guard let stamp = original.activeDateBack, stamp.isActiveInFrame,
+              let plan = DateBackPlan.filmBounds(
+                  config: stamp, recipe: original, geometry: geometry, bounds: bounds,
+                  captureDate: captureDate, metadata: metadata, library: library, filmID: filmID)
+        else { return scene }
+        let exposureScale = pow(2, autoExposureEV + material.number("camera.exposure_compensation_ev"))
+        return try DateBackRenderer.exposeRegion(
+            scene, plan: plan, sceneExposureScale: exposureScale,
+            isLinearScene: true, inPlace: inPlace)
+    }
+    private func cachedEdgeSource(
         _ recipe: EditRecipe, framing: EditRecipe, footprint: CGRect, maximum: Int,
         intent: SourceImageRenderer.Intent, size: CGSize
-    ) throws -> SourceImageRenderer.Input {
-        let rawUsesBaseline = sourceDescription?.isRAW == true
-            && intent == .sceneLinear
+    ) -> SourceImageRenderer.Input? {
+        let usesAsShotInput = intent == .sceneLinear
             && !recipe.flag("camera.auto_exposure")
         let key = EdgeSourceKey(
             source: recipe.source, temperature: recipe.temperature ?? initialTemperature, footprint: footprint,
             geometry: framing.geometry, maximum: maximum, size: size,
-            intent: intent, rawUsesBaseline: rawUsesBaseline, precision: RenderPrecision.resolved)
+            intent: intent, usesAsShotInput: usesAsShotInput, precision: RenderPrecision.resolved)
+        if let index = edgeSources.firstIndex(where: { $0.key == key }) {
+            let hit = edgeSources.remove(at: index)
+            edgeSources.append(hit)
+            return hit.input
+        }
+        return nil
+    }
+    private func edgeSource(
+        _ recipe: EditRecipe, framing: EditRecipe, footprint: CGRect, maximum: Int,
+        intent: SourceImageRenderer.Intent, size: CGSize
+    ) throws -> SourceImageRenderer.Input {
+        let usesAsShotInput = intent == .sceneLinear
+            && !recipe.flag("camera.auto_exposure")
+        let key = EdgeSourceKey(
+            source: recipe.source, temperature: recipe.temperature ?? initialTemperature, footprint: footprint,
+            geometry: framing.geometry, maximum: maximum, size: size,
+            intent: intent, usesAsShotInput: usesAsShotInput, precision: RenderPrecision.resolved)
         if let index = edgeSources.firstIndex(where: { $0.key == key }) {
             let hit = edgeSources.remove(at: index)
             edgeSources.append(hit)
@@ -833,12 +951,7 @@ actor PhotoRenderer {
     /// `visible` is in unit coordinates of the strip canvas. Rebate patches render on every route,
     /// and composed Original / optical-free LUT patches blend locally over the gate. Nil when a
     /// composed gate-overlapping center needs wide spatial blurs or the preview already has every pixel.
-    func renderEdgeDetail(_ original: EditRecipe, visible: CGRect) async throws -> Detail? {
-        try await RenderPrecision.withContext(sourcePrefersDeep: sourcePrefersDeep, use: .output) {
-            try await renderEdgeDetailBody(original, visible: visible)
-        }
-    }
-    private func renderEdgeDetailBody(_ original: EditRecipe, visible: CGRect) async throws -> Detail? {
+    private func renderEdgeDetailBody(_ original: EditRecipe, visible: CGRect, longEdge: Int) async throws -> Detail? {
         try Task.checkCancellation()
         syncPrecision()
         guard data != nil, let layout = original.renderedFilmEdgeLayout else { return nil }
@@ -850,7 +963,8 @@ actor PhotoRenderer {
         let support = layout.sourceSupport(for: recipe.crop, imageSize: oriented)
         recipe.crop = support.constrainedCrop
         let crop = recipe.crop.pixelRect(in: oriented)
-        let long = max(1, Int(max(crop.width, crop.height)))
+        let nativeLong = max(1, Int(max(crop.width, crop.height)))
+        let long = min(nativeLong, max(1, longEdge))
         guard long > previewMaximum * 5 / 4 else { return nil }
         recipe.tone.monochrome = false
         let material = FilmEdgeRenderer.materialRecipe(recipe)
@@ -910,9 +1024,17 @@ actor PhotoRenderer {
                 material, framing: recipe, footprint: support.footprint, maximum: maximum,
                 intent: .sceneLinear, size: size)
         }
+        let stripDatePlan: DateBackPlan? = original.activeDateBack.flatMap { stamp in
+            guard !composes || stamp.isActiveRebate else { return nil }
+            return DateBackPlan.filmStrip(
+                config: stamp, recipe: original, geometry: materialGeometry,
+                captureDate: captureDate, metadata: metadata, library: library,
+                filmID: material.filmID)
+        }
         var prepared = try await gpu.prepareRegion(
             width: geometry.width, height: geometry.height, factor: factor, pipeline: pipeline,
-            autoExposureEV: autoEV, tiling: tiling, edge: materialGeometry, layout: layout, proxy: nil)
+            autoExposureEV: autoEV, tiling: tiling, edge: materialGeometry, layout: layout,
+            dateBack: stripDatePlan, proxy: nil)
         if prepared == nil {
             let coarse = materialGeometry.coarser(by: factor)
             let canvas = try FilmEdgeRenderer.padded(framed(coarse), geometry: coarse)
@@ -920,18 +1042,73 @@ actor PhotoRenderer {
             prepared = try await gpu.prepareRegion(
                 width: geometry.width, height: geometry.height, factor: factor, pipeline: pipeline,
                 autoExposureEV: autoEV, tiling: tiling, edge: materialGeometry, layout: layout,
-                proxy: canvas.pixels)
+                dateBack: stripDatePlan, proxy: canvas.pixels)
         }
         guard let halo = prepared else { throw PhotoExporter.Failure.render }
         let sx0 = max(0, x0 - halo), sy0 = max(0, y0 - halo)
         let sx1 = min(width, x1 + halo), sy1 = min(height, y1 + halo)
-        let part = try FilmEdgeRenderer.padded(
-            framed(materialGeometry), geometry: materialGeometry, region: (sx0, sy0, sx1 - sx0, sy1 - sy0))
+        let fullSupportSize = materialGeometry.supportPixelSize
+        let fullSupportLong = max(fullSupportSize.width, fullSupportSize.height)
+        let fullDecodeMax = min(Int(originalLong), max(1, Int(ceil(originalLong * fullSupportLong / footprintLong))))
+        let part: SourceImageRenderer.Input
+        if let cachedSupport = cachedEdgeSource(
+            material, framing: recipe, footprint: support.footprint, maximum: fullDecodeMax,
+            intent: .sceneLinear, size: fullSupportSize)
+        {
+            part = try FilmEdgeRenderer.padded(
+                cachedSupport, geometry: materialGeometry, region: (sx0, sy0, sx1 - sx0, sy1 - sy0))
+        } else {
+            var hFxMin = Double.infinity, hFxMax = -Double.infinity
+            var hFyMin = Double.infinity, hFyMax = -Double.infinity
+            var hAMin = Double.infinity, hAMax = -Double.infinity
+            var hTMin = Double.infinity, hTMax = -Double.infinity
+            for (cx, cy) in [
+                (Double(sx0) + 0.5, Double(sy0) + 0.5),
+                (Double(sx1) - 0.5, Double(sy0) + 0.5),
+                (Double(sx0) + 0.5, Double(sy1) - 0.5),
+                (Double(sx1) - 0.5, Double(sy1) - 0.5),
+            ] {
+                let (fx, fy) = materialGeometry.film(cx, cy)
+                hFxMin = min(hFxMin, fx); hFxMax = max(hFxMax, fx)
+                hFyMin = min(hFyMin, fy); hFyMax = max(hFyMax, fy)
+                let (a, t) = materialGeometry.portrait ? (fy, -fx) : (fx, fy)
+                hAMin = min(hAMin, a); hAMax = max(hAMax, a)
+                hTMin = min(hTMin, t); hTMax = max(hTMax, t)
+            }
+            let haloIntersectsGate = hAMax >= -(ha0 + exc.outAlong) && hAMin <= (ha0 + exc.outAlong)
+                && hTMax >= -(ht0 + exc.outAcross) && hTMin <= (ht0 + exc.outAcross)
+            if !haloIntersectsGate {
+                let zeroInput = SourceImageRenderer.Input(pixels: [.zero], width: 1, height: 1)
+                part = try FilmEdgeRenderer.padded(
+                    zeroInput, geometry: materialGeometry, region: (sx0, sy0, sx1 - sx0, sy1 - sy0))
+            } else {
+                let mSupX = materialGeometry.supportHalf.x, mSupY = materialGeometry.supportHalf.y
+                let swFull = Double(max(1, Int(fullSupportSize.width.rounded())))
+                let shFull = Double(max(1, Int(fullSupportSize.height.rounded())))
+                let sxMin = min(max((hFxMin + mSupX) / (2 * mSupX) * swFull - 0.5, 0), swFull - 1)
+                let sxMax = min(max((hFxMax + mSupX) / (2 * mSupX) * swFull - 0.5, 0), swFull - 1)
+                let syMin = min(max((hFyMin + mSupY) / (2 * mSupY) * shFull - 0.5, 0), shFull - 1)
+                let syMax = min(max((hFyMax + mSupY) / (2 * mSupY) * shFull - 0.5, 0), shFull - 1)
+                let ix0 = min(max(Int(floor(sxMin)) - 3, 0), Int(swFull) - 1)
+                let ix1 = min(max(Int(ceil(sxMax)) + 3, ix0 + 1), Int(swFull))
+                let iy0 = min(max(Int(floor(syMin)) - 3, 0), Int(shFull) - 1)
+                let iy1 = min(max(Int(ceil(syMax)) + 3, iy0 + 1), Int(shFull))
+                let subInput = try SourceImageRenderer.prepare(
+                    data: data, fallback: source, recipe: material, maximum: fullDecodeMax,
+                    sourceType: sourceType, intent: .sceneLinear, description: sourceDescription,
+                    decoder: detailDecoder, framing: recipe, customCropNormalized: support.footprint,
+                    targetSize: fullSupportSize, allowsStore: false,
+                    region: .rect(x: ix0, y: iy0, width: ix1 - ix0, height: iy1 - iy0))
+                part = try FilmEdgeRenderer.padded(
+                    subInput, geometry: materialGeometry, region: (sx0, sy0, sx1 - sx0, sy1 - sy0),
+                    subOrigin: (ix0, iy0, Int(swFull), Int(shFull)))
+            }
+        }
         guard let store = part.store else { throw PhotoExporter.Failure.render }
         try Task.checkCancellation()
         let key = MetalFilmPipeline.RegionKey(
             recipe: pipeline.recipe, width: width, height: height, factor: factor,
-            autoExposureEV: autoEV, seed: 0, edge: layout)
+            autoExposureEV: autoEV, seed: 0, edge: layout, dateBack: stripDatePlan)
         let result = try await gpu.processRegion(
             store, origin: (sx0, sy0), region: (x0, y0, x1 - x0, y1 - y0), key: key, pipeline: pipeline)
         try Task.checkCancellation()
@@ -967,19 +1144,31 @@ actor PhotoRenderer {
                     sourceType: sourceType, intent: .developedPhoto, description: sourceDescription,
                     decoder: detailDecoder, framing: recipe, customCropNormalized: subFootprint,
                     targetSize: subSize, allowsStore: false)
-                let exposedPatch = try FilmEdgeRenderer.exposeCenter(
+                var exposedPatch = try FilmEdgeRenderer.exposeCenter(
                     subCenterInput, geometry: geometry, intent: .developedPhoto, filmBounds: subBounds)
+                let patchPlan = original.activeDateBack.flatMap {
+                    DateBackPlan.filmBounds(
+                        config: $0, recipe: recipe, geometry: geometry, bounds: subBounds,
+                        captureDate: captureDate, metadata: metadata, library: nil,
+                        filmID: recipe.lutEffectsStockID)
+                }
+                exposedPatch = try DateBackRenderer.exposeRegion(
+                    exposedPatch, plan: patchPlan, isLinearScene: false, inPlace: true)
                 let luts = recipe.look.enabled ? try applications(recipe) : []
                 let tonedPatch = try ToneRenderer.working(
                     try SourceImageRenderer.workingImage(exposedPatch), tone: recipe.tone.rawStage)
                 var gradedPatch = try ToneRenderer.render(
                     tonedPatch, tone: recipe.tone.outputStage, luts: luts)
                 if layout.distress.leakShape == .burn && layout.distress.leak > 0 && geometry.burnFrontDepth > -50 {
-                    let subScene = try SourceImageRenderer.prepare(
+                    var subScene = try SourceImageRenderer.prepare(
                         data: data, fallback: source, recipe: material, maximum: decodeMaximum,
                         sourceType: sourceType, intent: .sceneLinear, description: sourceDescription,
                         decoder: detailDecoder, framing: recipe, customCropNormalized: subFootprint,
                         targetSize: subSize, allowsStore: false)
+                    subScene = try stampBurnScene(
+                        subScene, original: original, geometry: geometry, bounds: subBounds,
+                        library: library, filmID: material.filmID, autoExposureEV: autoEV,
+                        material: material, inPlace: true)
                     let burn = burnResponse(material: material, pipeline: pipeline, autoExposureEV: autoEV)
                     let cancelFlag = FilmEdgeRenderer.CancelFlag()
                     gradedPatch = try await withTaskCancellationHandler {
@@ -1094,6 +1283,16 @@ actor PhotoRenderer {
             loadedResources = nil
             sceneExposureScale = 1.0
         }
+        let centerBounds = (
+            minX: -geometry.supportHalf.x, maxX: geometry.supportHalf.x,
+            minY: -geometry.supportHalf.y, maxY: geometry.supportHalf.y)
+        let centerDatePlan = original.activeDateBack.flatMap {
+            DateBackPlan.filmBounds(
+                config: $0, recipe: original, geometry: geometry, bounds: centerBounds,
+                captureDate: captureDate, metadata: metadata,
+                library: loadedResources?.library,
+                filmID: recipe.look.mode == .lut ? recipe.lutEffectsStockID : recipe.filmID)
+        }
         var baseRecipe = recipe
         baseRecipe.filmEdgeLayout = nil
         baseRecipe.filmEdgeSelection = nil
@@ -1104,7 +1303,8 @@ actor PhotoRenderer {
             precision: RenderPrecision.resolved,
             exposure: EdgeCentreExposureKey(
                 format: .film35, effective: geometry.distress, perforation: .ks1870,
-                sceneExposureScale: sceneExposureScale))
+                sceneExposureScale: sceneExposureScale),
+            dateBack: centerDatePlan)
         let unburnedCenter: CGImage
         if let hit = edgeCentres.firstIndex(where: { $0.key == centreKey }) {
             let entry = edgeCentres.remove(at: hit)
@@ -1128,9 +1328,11 @@ actor PhotoRenderer {
                     centerInput, recipe: recipe, library: library, gpu: gpu, preview: false,
                     state: edgeMetering,
                     framing: (recipe, footprint, supportSize, decodeMaximum, geometry),
-                    plan: plan, workingOutput: true)
+                    plan: plan, workingOutput: true, dateBackOverride: centerDatePlan)
             } else {
-                unburnedCenter = try neutralFrame(centerInput, recipe: recipe, workingOutput: true)
+                unburnedCenter = try neutralFrame(
+                    centerInput, recipe: recipe, framed: true, workingOutput: true,
+                    dateBackOverride: centerDatePlan, inPlace: true)
             }
             edgeCentres.append((centreKey, unburnedCenter))
             if edgeCentres.count > 3 { edgeCentres.removeFirst() }
@@ -1147,9 +1349,13 @@ actor PhotoRenderer {
             let material = FilmEdgeRenderer.materialRecipe(recipe)
             let materialPipeline = try await renderResources.pipeline(material)
             let burnEV = try exposure(material, library: library, state: edgeMetering)
-            let sceneInput = try edgeSource(
+            var sceneInput = try edgeSource(
                 material, framing: recipe, footprint: footprint, maximum: decodeMaximum,
                 intent: .sceneLinear, size: supportSize)
+            sceneInput = try stampBurnScene(
+                sceneInput, original: original, geometry: geometry, bounds: centerBounds,
+                library: library, filmID: material.filmID, autoExposureEV: burnEV,
+                material: material, inPlace: true)
             let burn = burnResponse(material: material, pipeline: materialPipeline, autoExposureEV: burnEV)
             let burnFlag = FilmEdgeRenderer.CancelFlag()
             center = try await withTaskCancellationHandler {
@@ -1170,13 +1376,7 @@ actor PhotoRenderer {
         return finished ? damaged : try ToneRenderer.render(damaged, tone: original.tone.outputStage)
     }
 
-    func renderDistressedPrintDetail(_ original: EditRecipe, visible: CGRect) async throws -> Detail? {
-        try await RenderPrecision.withContext(sourcePrefersDeep: sourcePrefersDeep, use: .output) {
-            try await renderDistressedPrintDetailBody(original, visible: visible)
-        }
-    }
-
-    private func renderDistressedPrintDetailBody(_ original: EditRecipe, visible: CGRect) async throws -> Detail? {
+    private func renderDistressedPrintDetailBody(_ original: EditRecipe, visible: CGRect, longEdge: Int) async throws -> Detail? {
         try Task.checkCancellation()
         syncPrecision()
         guard data != nil,
@@ -1197,7 +1397,8 @@ actor PhotoRenderer {
         let oriented = recipe.geometry.quarterTurns % 2 == 0 ? dimensions
             : CGSize(width: dimensions.height, height: dimensions.width)
         let crop = recipe.crop.pixelRect(in: oriented)
-        let long = max(1, Int(max(crop.width, crop.height)))
+        let nativeLong = max(1, Int(max(crop.width, crop.height)))
+        let long = min(nativeLong, max(1, longEdge))
         guard long > previewMaximum * 5 / 4,
               let geometry = FilmEdgeGeometry(cleanPrintSize: crop.size, distress: rawDistress, longEdge: long)
         else { return nil }
@@ -1237,8 +1438,16 @@ actor PhotoRenderer {
             sourceType: sourceType, intent: .developedPhoto, description: sourceDescription,
             decoder: detailDecoder, framing: recipe, customCropNormalized: subFootprint,
             targetSize: subSize, allowsStore: false)
-        let exposedPatch = try FilmEdgeRenderer.exposeCenter(
+        var exposedPatch = try FilmEdgeRenderer.exposeCenter(
             subCenterInput, geometry: geometry, intent: .developedPhoto, filmBounds: subBounds)
+        let patchPlan = original.activeDateBack.flatMap {
+            DateBackPlan.filmBounds(
+                config: $0, recipe: recipe, geometry: geometry, bounds: subBounds,
+                captureDate: captureDate, metadata: metadata, library: nil,
+                filmID: recipe.lutEffectsStockID)
+        }
+        exposedPatch = try DateBackRenderer.exposeRegion(
+            exposedPatch, plan: patchPlan, isLinearScene: false, inPlace: true)
         let luts = recipe.look.enabled ? try applications(recipe) : []
         var gradedPatch: CGImage
         if recipe.look.enabled {
@@ -1257,11 +1466,15 @@ actor PhotoRenderer {
             seedEdgeMeteringIfNeeded()
             let burnEV = try exposure(material, library: library, state: edgeMetering)
             let materialPipeline = try await renderResources.pipeline(material)
-            let subScene = try SourceImageRenderer.prepare(
+            var subScene = try SourceImageRenderer.prepare(
                 data: data, fallback: source, recipe: material, maximum: originalLong,
                 sourceType: sourceType, intent: .sceneLinear, description: sourceDescription,
                 decoder: detailDecoder, framing: recipe, customCropNormalized: subFootprint,
                 targetSize: subSize, allowsStore: false)
+            subScene = try stampBurnScene(
+                subScene, original: original, geometry: geometry, bounds: subBounds,
+                library: library, filmID: material.filmID, autoExposureEV: burnEV,
+                material: material, inPlace: true)
             let burn = burnResponse(material: material, pipeline: materialPipeline, autoExposureEV: burnEV)
             let burnFlag = FilmEdgeRenderer.CancelFlag()
             gradedPatch = try await withTaskCancellationHandler {
@@ -1330,21 +1543,16 @@ actor PhotoRenderer {
         // stop inside the penumbra; otherwise its own developed image shows as a rim.
         var materialGeometry = geometry
         materialGeometry.erodesGate = composes
-        var matchedInput = input
-        if !composes, let dateBack = original.activeDateBack, dateBack.isActiveInFrame {
-            var stampRecipe = material
-            stampRecipe.crop = CropSelection()
-            let scale = pow(
-                2,
-                autoEV + material.number("camera.exposure_compensation_ev")
-                    + material.tone.rawStage.exposureEV)
-            matchedInput = try DateBackRenderer.exposeLinear(
-                input, config: dateBack, recipe: stampRecipe, captureDate: captureDate,
-                metadata: metadata, library: library, sceneExposureScale: scale, isLinearScene: true)
+        let stripDatePlan: DateBackPlan? = original.activeDateBack.flatMap { stamp in
+            guard !composes || stamp.isActiveRebate else { return nil }
+            return DateBackPlan.filmStrip(
+                config: stamp, recipe: original, geometry: materialGeometry,
+                captureDate: captureDate, metadata: metadata, library: library,
+                filmID: material.filmID)
         }
         var image = try await filmImage(
-            FilmEdgeRenderer.padded(matchedInput, geometry: geometry), pipeline: pipeline, gpu: gpu,
-            autoExposureEV: autoEV, edge: materialGeometry,
+            FilmEdgeRenderer.padded(input, geometry: geometry), pipeline: pipeline, gpu: gpu,
+            autoExposureEV: autoEV, edge: materialGeometry, dateBack: stripDatePlan,
             finished: !composes && original.tone.outputStage.isIdentity, plan: edgePlan)
         try Task.checkCancellation()
         if composes {
@@ -1365,12 +1573,22 @@ actor PhotoRenderer {
             } else {
                 centerExposureScale = 1.0
             }
+            let centerBounds = (
+                minX: -geometry.supportHalf.x, maxX: geometry.supportHalf.x,
+                minY: -geometry.supportHalf.y, maxY: geometry.supportHalf.y)
+            let centerDatePlan = original.activeDateBack.flatMap {
+                DateBackPlan.filmBounds(
+                    config: $0, recipe: original, geometry: geometry, bounds: centerBounds,
+                    captureDate: captureDate, metadata: metadata, library: library,
+                    filmID: recipe.look.mode == .lut ? recipe.lutEffectsStockID : recipe.filmID)
+            }
             let centreKey = EdgeCentreKey(
                 baseRecipe: baseRecipe, footprint: support.footprint, size: supportSize,
                 precision: RenderPrecision.resolved,
                 exposure: EdgeCentreExposureKey(
                     layout, effective: geometry.distress, perforation: geometry.perforation,
-                    sceneExposureScale: centerExposureScale))
+                    sceneExposureScale: centerExposureScale),
+                dateBack: centerDatePlan)
             let unburnedCenter: CGImage
             if let hit = edgeCentres.firstIndex(where: { $0.key == centreKey }) {
                 let entry = edgeCentres.remove(at: hit)
@@ -1394,18 +1612,25 @@ actor PhotoRenderer {
                         centerInput, recipe: recipe, library: library, gpu: gpu, preview: false,
                         state: edgeMetering,
                         framing: (recipe, support.footprint, supportSize, decodeMaximum, geometry),
-                        workingOutput: recipe.look.mode == .spektrafilm)
-                    : try neutralFrame(centerInput, recipe: recipe)
+                        workingOutput: recipe.look.mode == .spektrafilm,
+                        dateBackOverride: centerDatePlan)
+                    : try neutralFrame(
+                        centerInput, recipe: recipe, framed: true,
+                        dateBackOverride: centerDatePlan, inPlace: true)
                 edgeCentres.append((centreKey, unburnedCenter))
                 if edgeCentres.count > 3 { edgeCentres.removeFirst() }
             }
             let center: CGImage
             if layout.distress.leakShape == .burn && layout.distress.leak > 0 && geometry.burnFrontDepth > -50 {
+                let burnScene = try stampBurnScene(
+                    input, original: original, geometry: geometry, bounds: centerBounds,
+                    library: library, filmID: material.filmID, autoExposureEV: autoEV,
+                    material: material, inPlace: false)
                 let burn = burnResponse(material: material, pipeline: pipeline, autoExposureEV: autoEV)
                 let burnFlag = FilmEdgeRenderer.CancelFlag()
                 center = try await withTaskCancellationHandler {
                     try FilmEdgeRenderer.applyMaterialBurn(
-                        unburnedCenter, scene: input, geometry: geometry, response: burn,
+                        unburnedCenter, scene: burnScene, geometry: geometry, response: burn,
                         isCancelled: { burnFlag.isCancelled })
                 } onCancel: {
                     burnFlag.cancel()
@@ -1421,10 +1646,7 @@ actor PhotoRenderer {
         }
         try Task.checkCancellation()
         let toned = try ToneRenderer.render(image, tone: original.tone.outputStage)
-        let withRebate = try DateBackRenderer.imprintRebateIfNeeded(
-            toned, geometry: geometry, config: original.activeDateBack,
-            captureDate: captureDate, metadata: metadata)
-        return try FilmEdgeRenderer.restoringPaper(withRebate, geometry: geometry)
+        return try FilmEdgeRenderer.restoringPaper(toned, geometry: geometry)
     }
 
     /// Native pixel size of the picture alone (crop, plus its film edge) and of the whole output
@@ -1526,72 +1748,8 @@ actor PhotoRenderer {
             await gpu.releaseWorkingCaches()
         } else {
             releasePreviewCaches(keepMetering: true)
-            guard let data else { throw PhotoExporter.Failure.decode }
-            let dimensions: CGSize
-            if let sourceDescription, sourceDescription.width > 0, sourceDescription.height > 0 {
-                dimensions = CGSize(width: sourceDescription.width, height: sourceDescription.height)
-            } else {
-                dimensions = try PhotoExporter.sourceDimensions(data, sourceType: sourceType)
-            }
-            let width = Int(dimensions.width)
-            let height = Int(dimensions.height)
-            let originalLong = max(width, height)
-            let baseWidth = CGFloat(sourceDescription?.width ?? source.width)
-            let baseHeight = CGFloat(sourceDescription?.height ?? source.height)
-            let oriented =
-                recipe.geometry.quarterTurns % 2 == 0
-                ? CGSize(width: baseWidth, height: baseHeight)
-                : CGSize(width: baseHeight, height: baseWidth)
-            let crop = recipe.crop.pixelRect(in: oriented)
-            let fraction = max(crop.width, crop.height) / max(oriented.width, oriented.height)
-            let maximum = min(
-                originalLong,
-                caps.picture.map { Int(ceil(Double($0) / max(fraction, 1e-6))) } ?? originalLong
-            )
-            let scale = Double(maximum) / Double(originalLong)
-            if recipe.look.enabled {
-                let (_, exportGPU) = try await renderResources.load()
-                await exportGPU.releaseWorkingCaches()
-            }
-            preview.filmImage = nil
-            preview.opticsImage = nil
-            preview.grainImages = nil
-            let plan: RenderMemoryBudget.Plan
-            if let admittedPlan, admittedPlan.estimatedBytes < ImageMemoryAllowance.available {
-                plan = admittedPlan
-            } else {
-                plan = try RenderMemoryBudget.check(
-                    width: max(1, Int(ceil(Double(width) * scale))),
-                    height: max(1, Int(ceil(Double(height) * scale))), recipe: recipe,
-                    allowOvercommit: allowOvercommit)
-            }
-            // The RAW input path decodes directly to float; an 8-bit fallback decode is redundant.
-            let decoded = source
-            selectInputMode(recipe.inputMode)
-            let input = try SourceImageRenderer.prepare(
-                data: data, fallback: decoded, recipe: recipe, maximum: maximum,
-                sourceType: sourceType, description: sourceDescription, allowsStore: true)
-            let graded: CGImage
-            if recipe.look.enabled {
-                let (library, gpu) = try await renderResources.load()
-                do {
-                    graded = try await frame(
-                        input, recipe: recipe, library: library, gpu: gpu, preview: false,
-                        plan: plan)
-                } catch {
-                    await gpu.releaseWorkingCaches()
-                    throw error
-                }
-                await gpu.releaseWorkingCaches()
-            } else {
-                graded = try neutralFrame(input, recipe: recipe)
-            }
-            try Task.checkCancellation()
-            guard let transformed = GeometryRenderer.render(graded, geometry: recipe.geometry),
-                let cropped = transformed.cropping(
-                    to: recipe.crop.pixelRect(
-                        in: CGSize(width: transformed.width, height: transformed.height)))
-            else { throw PhotoExporter.Failure.render }
+            let cropped = try await outputPhotograph(
+                recipe, pictureMaximum: caps.picture, allowOvercommit: allowOvercommit, admittedPlan: admittedPlan)
             if let layout = recipe.printedLayout {
                 image = try PrintCompositor.render(cropped, layout: layout, maximum: caps.output)
             } else {
@@ -1613,6 +1771,79 @@ actor PhotoRenderer {
         // The encoded file owns the export now; do not retain a full-resolution float bitmap.
         discardExport()
         return (url, image.width, image.height)
+    }
+    /// Full output resolution, also used when the loupe needs a complete image above the editor limit.
+    private func outputPhotograph(
+        _ recipe: EditRecipe, pictureMaximum: Int?,
+        allowOvercommit: Bool = false, admittedPlan: RenderMemoryBudget.Plan? = nil
+    ) async throws -> CGImage {
+        guard let data else { throw PhotoExporter.Failure.decode }
+        let dimensions: CGSize
+        if let sourceDescription, sourceDescription.width > 0, sourceDescription.height > 0 {
+            dimensions = CGSize(width: sourceDescription.width, height: sourceDescription.height)
+        } else {
+            dimensions = try PhotoExporter.sourceDimensions(data, sourceType: sourceType)
+        }
+        let width = Int(dimensions.width)
+        let height = Int(dimensions.height)
+        let originalLong = max(width, height)
+        let baseWidth = CGFloat(sourceDescription?.width ?? source.width)
+        let baseHeight = CGFloat(sourceDescription?.height ?? source.height)
+        let oriented =
+            recipe.geometry.quarterTurns % 2 == 0
+            ? CGSize(width: baseWidth, height: baseHeight)
+            : CGSize(width: baseHeight, height: baseWidth)
+        let crop = recipe.crop.pixelRect(in: oriented)
+        let fraction = max(crop.width, crop.height) / max(oriented.width, oriented.height)
+        let maximum = min(
+            originalLong,
+            pictureMaximum.map { Int(ceil(Double($0) / max(fraction, 1e-6))) } ?? originalLong
+        )
+        let scale = Double(maximum) / Double(originalLong)
+        if recipe.look.enabled {
+            let (_, exportGPU) = try await renderResources.load()
+            await exportGPU.releaseWorkingCaches()
+        }
+        preview.filmImage = nil
+        preview.opticsImage = nil
+        preview.grainImages = nil
+        let plan: RenderMemoryBudget.Plan
+        if let admittedPlan, admittedPlan.estimatedBytes < ImageMemoryAllowance.available {
+            plan = admittedPlan
+        } else {
+            plan = try RenderMemoryBudget.check(
+                width: max(1, Int(ceil(Double(width) * scale))),
+                height: max(1, Int(ceil(Double(height) * scale))), recipe: recipe,
+                allowOvercommit: allowOvercommit)
+        }
+        // The RAW input path decodes directly to float; an 8-bit fallback decode is redundant.
+        let decoded = source
+        selectInputMode(recipe.inputMode)
+        let input = try SourceImageRenderer.prepare(
+            data: data, fallback: decoded, recipe: recipe, maximum: maximum,
+            sourceType: sourceType, description: sourceDescription, allowsStore: true)
+        let graded: CGImage
+        if recipe.look.enabled {
+            let (library, gpu) = try await renderResources.load()
+            do {
+                graded = try await frame(
+                    input, recipe: recipe, library: library, gpu: gpu, preview: false,
+                    plan: plan)
+            } catch {
+                await gpu.releaseWorkingCaches()
+                throw error
+            }
+            await gpu.releaseWorkingCaches()
+        } else {
+            graded = try neutralFrame(input, recipe: recipe, inPlace: true)
+        }
+        try Task.checkCancellation()
+        guard let transformed = GeometryRenderer.render(graded, geometry: recipe.geometry),
+            let cropped = transformed.cropping(
+                to: recipe.crop.pixelRect(
+                    in: CGSize(width: transformed.width, height: transformed.height)))
+        else { throw PhotoExporter.Failure.render }
+        return cropped
     }
     func discardExport() {
         exportImage = nil

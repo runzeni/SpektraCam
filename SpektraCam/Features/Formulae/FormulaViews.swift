@@ -20,7 +20,12 @@ extension Formula {
     }
     /// "F·C200 → F·CA II", or the parts alone when there is no Look.
     @MainActor func summary(luts: LUTLibrary) -> String {
-        guard parts.contains(.look) else { return parts.map(\.title).joined(separator: " · ") }
+        guard parts.contains(.look) else {
+            if parts == [.frame], recipe.crop.hasPortableFrame {
+                return "\(EditRecipe.Part.frame.title) · \(recipe.crop.aspect.title)"
+            }
+            return parts.map(\.title).joined(separator: " · ")
+        }
         if recipe.look.enabled, recipe.look.mode == .lut {
             // A LUT that is not installed is still named, from the formula's own record of it.
             let names = recipe.look.activeSlots.compactMap { slot -> String? in
@@ -40,6 +45,7 @@ struct FormulaStrip: View {
     /// The photo to preview each formula on. Nil shows names only: while the editor is open
     /// it owns the renderer, and library images wait.
     var photo: LibraryPhoto? = nil
+    var activeFormulaID: UUID? = nil
     var canSave = true
     var canImport = true
     let identifier: String
@@ -123,22 +129,36 @@ struct FormulaStrip: View {
     }
 
     @ViewBuilder private func formulaButton(_ formula: Formula, problem: String?) -> some View {
+        let isActive = activeFormulaID == formula.id
+        let isFavorite = library.formulae.favorites.contains(formula.id)
         if let photo {
             Button {
                 apply(formula)
             } label: {
-                tile(formula, photo: photo, problem: problem)
+                tile(formula, photo: photo, problem: problem, isActive: isActive, isFavorite: isFavorite)
             }
             .buttonStyle(.plain)
         } else {
-            Button(formula.name) {
+            Button {
                 apply(formula)
+            } label: {
+                HStack(spacing: 4) {
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.yellow)
+                            .accessibilityHidden(true)
+                    }
+                    Text(formula.name)
+                }
             }
-            .capsuleActionButton()
+            .capsuleActionButton(selected: isActive)
         }
     }
 
-    private func tile(_ formula: Formula, photo: LibraryPhoto, problem: String?) -> some View {
+    private func tile(
+        _ formula: Formula, photo: LibraryPhoto, problem: String?, isActive: Bool, isFavorite: Bool
+    ) -> some View {
         VStack(spacing: 4) {
             Group {
                 if problem == nil, let preview = library.preview(photo, applying: formula) {
@@ -150,6 +170,21 @@ struct FormulaStrip: View {
                 }
             }
             .frame(width: 56, height: 70).clipShape(.rect(cornerRadius: 6))
+            .overlay {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isFavorite {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.yellow)
+                        .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                        .padding(3)
+                        .accessibilityHidden(true)
+                }
+            }
             Text(formula.name)
                 .font(.caption2)
                 .foregroundStyle(problem == nil ? Color.primary : Color.secondary)
@@ -160,32 +195,58 @@ struct FormulaStrip: View {
     }
 }
 
-/// Name a look and choose what it carries. Crop and rotation are never saved.
+/// Name a formula and choose what it carries (Look, Frame, Darkroom).
+/// Scene exposure, white balance, and rotation stay with each photo.
 struct SaveFormulaSheet: View {
+    private static let saveableParts: [EditRecipe.Part] = [.look, .frame, .darkroom]
+    private struct SaveConflict {
+        let existing: Formula
+        let alternativeName: String
+    }
+
     let library: PhotoLibrary
     let recipe: EditRecipe
     let neutralTemperature: Double?
-    @State private var name = ""
-    @State private var note = ""
+    var onSaved: ((Formula) -> Void)? = nil
+    @State private var name: String
+    @State private var note: String
     @State private var selection: Set<EditRecipe.Part>
     @State private var saving = false
+    @State private var conflict: SaveConflict?
     @State private var failure: String?
     @FocusState private var naming: Bool
     @Environment(\.dismiss) private var dismiss
     private let available: [EditRecipe.Part]
 
-    init(library: PhotoLibrary, recipe: EditRecipe, neutralTemperature: Double? = nil) {
+    init(
+        library: PhotoLibrary, recipe: EditRecipe, neutralTemperature: Double? = nil,
+        onSaved: ((Formula) -> Void)? = nil
+    ) {
         self.library = library
         self.recipe = recipe
         self.neutralTemperature = neutralTemperature
-        let availableParts = LookClip(recipe).parts(neutralTemperature: neutralTemperature)
+        self.onSaved = onSaved
+        let availableParts = LookClip(recipe)
+            .parts(neutralTemperature: neutralTemperature)
+            .filter { $0 != .exposure }
         available = availableParts
         let lookEdited = recipe.hasEditedLook
+        let frameEdited = availableParts.contains(.frame)
         let darkroomEdited = availableParts.contains(.darkroom)
         var initial: Set<EditRecipe.Part> = []
-        if lookEdited || !darkroomEdited { initial.insert(.look) }
+        if lookEdited || (!frameEdited && !darkroomEdited) { initial.insert(.look) }
+        if frameEdited { initial.insert(.frame) }
         if darkroomEdited { initial.insert(.darkroom) }
         _selection = State(initialValue: initial)
+        if let appliedID = recipe.appliedFormula?.id,
+            let existing = library.formulae.items.first(where: { $0.id == appliedID })
+        {
+            _name = State(initialValue: existing.name)
+            _note = State(initialValue: existing.note)
+        } else {
+            _name = State(initialValue: "")
+            _note = State(initialValue: "")
+        }
     }
     private var chosen: Set<EditRecipe.Part> { selection.intersection(available) }
 
@@ -205,14 +266,16 @@ struct SaveFormulaSheet: View {
                     Text([names.film, names.print].compactMap { $0 }.joined(separator: " → "))
                 }
                 Section {
-                    PartToggles(available: available, selection: $selection, identifier: "formula.save.part")
+                    PartToggles(
+                        parts: Self.saveableParts, available: available, selection: $selection,
+                        identifier: "formula.save.part")
                 } header: {
                     Text(String(localized: "formula.include", defaultValue: "Include"))
                 } footer: {
                     Text(
                         String(
-                            localized: "look.paste.framing_note",
-                            defaultValue: "Crop and rotation stay with each photo."))
+                            localized: "formula.save.framing_note",
+                            defaultValue: "Scene exposure, white balance, and rotation stay with each photo."))
                 }
             }
             .navigationTitle(String(localized: "formula.new", defaultValue: "New Formula"))
@@ -225,7 +288,7 @@ struct SaveFormulaSheet: View {
                         .accessibilityIdentifier("formula.save.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "common.save", defaultValue: "Save"), action: save)
+                    Button(String(localized: "common.save", defaultValue: "Save"), action: attemptSave)
                         .disabled(
                             saving || chosen.isEmpty
                                 || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -234,20 +297,84 @@ struct SaveFormulaSheet: View {
                 }
             }
             .onAppear { naming = true }
+            .alert(
+                conflict.map {
+                    String(
+                        localized: "formula.conflict.title",
+                        defaultValue: "“\($0.existing.name)” Already Exists")
+                } ?? "",
+                isPresented: Binding(get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
+                presenting: conflict
+            ) { item in
+                Button(
+                    String(
+                        localized: "formula.conflict.update",
+                        defaultValue: "Update “\(item.existing.name)”")
+                ) {
+                    commitUpdate(item.existing)
+                }
+                .accessibilityIdentifier("formula.save.conflict.update")
+                Button(
+                    String(
+                        localized: "formula.conflict.save_copy",
+                        defaultValue: "Save as “\(item.alternativeName)”")
+                ) {
+                    commitSaveNew(named: item.alternativeName)
+                }
+                .accessibilityIdentifier("formula.save.conflict.copy")
+                Button(String(localized: "common.cancel", defaultValue: "Cancel"), role: .cancel) {}
+                    .accessibilityIdentifier("formula.save.conflict.cancel")
+            } message: { _ in
+                Text(
+                    String(
+                        localized: "formula.conflict.message",
+                        defaultValue: "Update the existing formula or save a new copy."))
+            }
             .failureAlert(String(localized: "formula.new", defaultValue: "New Formula"), message: $failure)
         }
         .presentationDetents([.medium, .large])
     }
-    private func save() {
+    private func attemptSave() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let existing = library.formulae.items.first(where: {
+            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            let alt = (try? Formula.uniqueName(trimmed, existing: library.formulae.allItems.map(\.name)))
+                ?? "\(trimmed)_1"
+            conflict = SaveConflict(existing: existing, alternativeName: alt)
+            return
+        }
+        commitSaveNew(named: trimmed)
+    }
+    private func commitSaveNew(named targetName: String) {
         saving = true
         Task {
             do {
                 let references = library.luts.items.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
-                try await library.formulae.save(
+                let saved = try await library.formulae.save(
                     Formula(
-                        name: name, note: note, parts: chosen, from: recipe, luts: references,
+                        name: targetName, note: note, parts: chosen, from: recipe, luts: references,
                         neutralTemperature: neutralTemperature))
                 Haptics.notification(.success)
+                onSaved?(saved)
+                dismiss()
+            } catch { failure = error.localizedDescription }
+            saving = false
+        }
+    }
+    private func commitUpdate(_ existing: Formula) {
+        saving = true
+        Task {
+            do {
+                let references = library.luts.items.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
+                let updated = try await library.formulae.update(
+                    Formula(
+                        id: existing.id, created: existing.created,
+                        name: existing.name, note: note, parts: chosen, from: recipe, luts: references,
+                        neutralTemperature: neutralTemperature))
+                Haptics.notification(.success)
+                onSaved?(updated)
                 dismiss()
             } catch { failure = error.localizedDescription }
             saving = false
@@ -512,13 +639,7 @@ struct FormulaLibraryView: View {
                     systemImage: "plus.square.on.square"
                 ) {
                     run {
-                        try await formulae.duplicate(
-                            formula.id,
-                            name: String(
-                                String(
-                                    localized: "formula.duplicate_name",
-                                    defaultValue: "\(formula.name) copy"
-                                ).prefix(80)))
+                        try await formulae.duplicate(formula.id)
                     }
                 }
                 favoriteButton(formula, favorite)

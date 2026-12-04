@@ -124,6 +124,58 @@ import Foundation
         } } }
         precondition(pixels(cg) == baseline)
         precondition(CropSelection().aspect == .original)
+
+        // Orientation-agnostic aspect ratios & auto portrait/landscape/square resolution
+        var portraitCrop = CropSelection()
+        portraitCrop.setAspect(.fourThree, imageAspect: 0.75)
+        precondition(portraitCrop.resolvedOrientation(imageAspect: 0.75) == .portrait)
+        precondition(abs((portraitCrop.effectiveRatio(imageAspect: 0.75) ?? 0) - 0.75) < 1e-9)
+
+        var landscapeCrop = CropSelection()
+        landscapeCrop.setAspect(.fourThree, imageAspect: 1.5)
+        precondition(landscapeCrop.resolvedOrientation(imageAspect: 1.5) == .landscape)
+        precondition(abs((landscapeCrop.effectiveRatio(imageAspect: 1.5) ?? 0) - (4.0 / 3.0)) < 1e-9)
+
+        var squareCrop = CropSelection()
+        squareCrop.setAspect(.fourThree, imageAspect: 1.0)
+        precondition(squareCrop.resolvedOrientation(imageAspect: 1.0) == .landscape)
+        precondition(abs((squareCrop.effectiveRatio(imageAspect: 1.0) ?? 0) - (4.0 / 3.0)) < 1e-9)
+        squareCrop.toggleOrientation(imageAspect: 1.0)
+        precondition(squareCrop.resolvedOrientation(imageAspect: 1.0) == .portrait)
+        precondition(abs((squareCrop.effectiveRatio(imageAspect: 1.0) ?? 0) - 0.75) < 1e-9)
+
+        // New print ratios 5:4 and 7:5
+        var print54 = CropSelection()
+        print54.setAspect(.fiveFour, imageAspect: 1.5)
+        precondition(abs((print54.effectiveRatio(imageAspect: 1.5) ?? 0) - 1.25) < 1e-9)
+        var print75 = CropSelection()
+        print75.setAspect(.sevenFive, imageAspect: 2.0 / 3.0)
+        precondition(abs((print75.effectiveRatio(imageAspect: 2.0 / 3.0) ?? 0) - (5.0 / 7.0)) < 1e-9)
+
+        // Legacy aspect decoding backwards-compatibility ("3:4", "2:3", "9:16")
+        for (raw, expectedAspect) in [("3:4", CropAspect.fourThree), ("2:3", .threeTwo), ("9:16", .sixteenNine)] {
+            let decodedLegacy = try! JSONDecoder().decode(
+                CropSelection.self,
+                from: Data("{\"aspect\":\"\(raw)\",\"orientation\":\"automatic\",\"normalizedRect\":[[0,0],[1,1]]}".utf8))
+            precondition(decodedLegacy.aspect == expectedAspect && decodedLegacy.orientation == .portrait,
+                         "Legacy \(raw) failed to decode to \(expectedAspect) portrait")
+        }
+
+        // Edge-only resizing in Free & locked-aspect modes
+        var freeEdge = CropSelection()
+        freeEdge.aspect = .free
+        freeEdge.normalizedRect = CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)
+        freeEdge.resizeEdge(from: freeEdge.normalizedRect, edge: .top, by: CGSize(width: 0.1, height: 0.1), imageAspect: 1.5)
+        precondition(abs(freeEdge.normalizedRect.minX - 0.2) < 1e-9 && abs(freeEdge.normalizedRect.maxY - 0.8) < 1e-9
+                     && abs(freeEdge.normalizedRect.minY - 0.3) < 1e-9)
+
+        var lockedEdge = CropSelection()
+        lockedEdge.setAspect(.square, imageAspect: 1.5)
+        let lockedStart = lockedEdge.normalizedRect
+        lockedEdge.resizeEdge(from: lockedStart, edge: .right, by: CGSize(width: -0.1, height: 0), imageAspect: 1.5)
+        let outAspect = (lockedEdge.normalizedRect.width * 1.5) / lockedEdge.normalizedRect.height
+        precondition(abs(outAspect - 1.0) < 1e-6 && abs(lockedEdge.normalizedRect.minX - lockedStart.minX) < 1e-9)
+
         print(
             "PASS: \(count) image geometry configurations; exact dimensions, transform composition, ROI rotation, opaque constrained corners and source preservation"
         )

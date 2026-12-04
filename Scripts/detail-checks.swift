@@ -112,7 +112,7 @@ import ImageIO
             let full = try await worker.renderFilmEdge(recipe, maximum: nil)
             for visible in [CGRect(x: 0, y: 0, width: 0.22, height: 0.3), CGRect(x: 0.4, y: 0.72, width: 0.25, height: 0.28)] {
                 let started = Date()
-                guard let detail = try await worker.renderEdgeDetail(recipe, visible: visible)
+                guard let detail = try await worker.renderDetail(recipe, visible: visible, longEdge: 1_000_000, includeFinishing: true)
                 else { preconditionFailure("\(name): no loupe patch") }
                 let seconds = Date().timeIntervalSince(started)
                 let rect = CGRect(
@@ -197,7 +197,7 @@ import ImageIO
             recipe.crop = recipe.filmEdgeLayout!.constrainedCrop(recipe.crop, imageSize: CGSize(width: width, height: height))
             let full = try await worker.renderFilmEdge(recipe, maximum: nil)
             for visible in [CGRect(x: 0, y: 0, width: 0.24, height: 0.18), CGRect(x: 0.04, y: 0.35, width: 0.25, height: 0.30)] {
-                guard let detail = try await worker.renderEdgeDetail(recipe, visible: visible)
+                guard let detail = try await worker.renderDetail(recipe, visible: visible, longEdge: 1_000_000, includeFinishing: true)
                 else { preconditionFailure("\(label): expected composed loupe patch, got nil") }
                 let rect = CGRect(
                     x: (detail.rect.minX * Double(full.width)).rounded(),

@@ -175,6 +175,7 @@ struct CapsuleActionSurface<Content: View>: View {
     var isPressed = false
     @ViewBuilder let content: () -> Content
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
         content()
@@ -194,7 +195,7 @@ struct CapsuleActionSurface<Content: View>: View {
             )
             .background {
                 if selected {
-                    Capsule().fill(Color.accentColor)
+                    Capsule().fill(accent.color)
                 } else if isEnabled {
                     Capsule()
                         .fill(Color.primary.opacity(isPressed ? 0.16 : 0.09))

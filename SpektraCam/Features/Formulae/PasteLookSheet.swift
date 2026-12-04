@@ -84,11 +84,12 @@ extension EditRecipe {
 
 /// One switch per part. A part the source does not have is shown off and disabled.
 struct PartToggles: View {
+    var parts: [EditRecipe.Part] = EditRecipe.Part.allCases
     let available: [EditRecipe.Part]
     @Binding var selection: Set<EditRecipe.Part>
     let identifier: String
     var body: some View {
-        ForEach(EditRecipe.Part.allCases) { part in
+        ForEach(parts) { part in
             let offered = available.contains(part)
             Toggle(
                 isOn: Binding(
@@ -106,7 +107,7 @@ struct PartToggles: View {
     }
 }
 
-/// Choose which parts of the copied look to paste. Crop and rotation are never offered.
+/// Choose which parts of the copied look to paste. Rotation and straighten stay with each photo.
 struct PasteLookSheet: View {
     let library: PhotoLibrary
     let clip: LookClip
@@ -114,6 +115,7 @@ struct PasteLookSheet: View {
     var count = 1
     let paste: (Set<EditRecipe.Part>) -> Void
     @AppStorage("paste.part.look") private var look = true
+    @AppStorage("paste.part.frame") private var frame = true
     @AppStorage("paste.part.exposure") private var exposure = false
     @AppStorage("paste.part.darkroom") private var darkroom = true
     @Environment(\.dismiss) private var dismiss
@@ -124,12 +126,14 @@ struct PasteLookSheet: View {
             get: {
                 var parts = Set<EditRecipe.Part>()
                 if look { parts.insert(.look) }
+                if frame { parts.insert(.frame) }
                 if exposure { parts.insert(.exposure) }
                 if darkroom { parts.insert(.darkroom) }
                 return parts
             },
             set: {
                 look = $0.contains(.look)
+                frame = $0.contains(.frame)
                 exposure = $0.contains(.exposure)
                 darkroom = $0.contains(.darkroom)
             })
@@ -167,7 +171,7 @@ struct PasteLookSheet: View {
                     Text(
                         String(
                             localized: "look.paste.framing_note",
-                            defaultValue: "Crop and rotation stay with each photo."))
+                            defaultValue: "Rotation, straighten, and crop offset stay with each photo."))
                 }
             }
             .navigationTitle(String(localized: "look.paste.title", defaultValue: "Paste Look"))

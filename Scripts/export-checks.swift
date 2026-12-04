@@ -67,6 +67,41 @@ import UniformTypeIdentifiers
             precondition(decoded.width == 2048 && decoded.height == 2048)
             precondition(decoded.colorSpace?.model == .rgb)
         }
-        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, SC_ & original naming, JPEG/PNG round-trips")
+        // Verify global Full / L / M / S export size tiers & economic JPEG compression (< 5 MB at L).
+        precondition(PhotoExporter.SizeTier.full.exportSize == .original)
+        precondition(PhotoExporter.SizeTier.large.exportSize == .longEdge(3840))
+        precondition(PhotoExporter.SizeTier.medium.exportSize == .longEdge(2560))
+        precondition(PhotoExporter.SizeTier.small.exportSize == .longEdge(1080))
+        precondition(PhotoExporter.Size.longEdge(3840).tier == .large)
+        precondition(PhotoExporter.Size.longEdge(2048).tier == nil)
+        precondition(abs(PhotoExporter.defaultQuality() - PhotoExporter.QualityPreset.high.rawValue) < 1e-9
+                     || PhotoExporter.defaultQuality() <= 0.94)
+
+        let gw = 3840, gh = 2880
+        var noisy = [UInt8](repeating: 255, count: gw * gh * 4)
+        var rng: UInt64 = 0x5EED123456789ABC
+        for i in stride(from: 0, to: noisy.count, by: 4) {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            let n = Int(Int64(bitPattern: rng) >> 56) / 10 // +/- 12 grain fluctuation
+            noisy[i] = UInt8(clamping: 128 + n)
+            noisy[i + 1] = UInt8(clamping: 124 + n)
+            noisy[i + 2] = UInt8(clamping: 118 + n)
+        }
+        let noisyCtx = CGContext(
+            data: &noisy, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let noisyCG = noisyCtx.makeImage()!
+        let largeURL = try PhotoExporter.write(
+            noisyCG, format: .jpeg, quality: PhotoExporter.SizeTier.large.ezJPEGQuality,
+            directory: directory)
+        let largeBytes = (try? largeURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        precondition(largeBytes < 5_000_000,
+                     "Grainy L (3840px) JPEG exceeded 5 MB budget: \(largeBytes) bytes")
+        let clampedURL = try PhotoExporter.write(noisyCG, format: .jpeg, quality: 1.0, directory: directory)
+        let clampedBytes = (try? clampedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        precondition(clampedBytes < 9_000_000,
+                     "Clamped 4:2:0 JPEG unexpectedly hit 4:4:4 bloat: \(clampedBytes) bytes")
+        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, SC_ & original naming, Full/L/M/S tiers (L=\(largeBytes/1024) KB), JPEG/PNG round-trips")
     }
 }

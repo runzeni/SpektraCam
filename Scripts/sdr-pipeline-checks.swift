@@ -127,6 +127,23 @@ import ImageIO
             of: sdr, to: gain, format: .RGBA8, colorSpace: srgb,
             options: [.hdrImage: hdr])
 
+        // Gain-map HEIC in As Shot (auto_exposure=false) must decode its SDR baseline (~0.18 in highlight box
+        // after tone mapping <= ~0.35), whereas metered (.sceneLinear + auto_exposure=true) expands HDR gain.
+        let gainData = try Data(contentsOf: gain)
+        let gainPhoto = ImportedPhoto.decode(gainData, maximum: 192, typeHint: "public.heic")!
+        var asShotGainRecipe = EditRecipe()
+        asShotGainRecipe.flags["camera.auto_exposure"] = false
+        var meteredGainRecipe = EditRecipe()
+        meteredGainRecipe.flags["camera.auto_exposure"] = true
+        let gainAsShot = try SourceImageRenderer.prepare(
+            data: gainData, fallback: gainPhoto.preview, recipe: asShotGainRecipe, maximum: 192)
+        let gainMetered = try SourceImageRenderer.prepare(
+            data: gainData, fallback: gainPhoto.preview, recipe: meteredGainRecipe, maximum: 192)
+        let sampleIdx = 32 * gainAsShot.width + 72
+        precondition(
+            gainAsShot.pixels[sampleIdx].x < 1.05 && gainMetered.pixels[sampleIdx].x > 2.5,
+            "Gain-map HEIC As-Shot should stay SDR-anchored without HDR gain inflation: asShot=\(gainAsShot.pixels[sampleIdx].x), metered=\(gainMetered.pixels[sampleIdx].x)")
+
         let resources = FilmRenderResources(directory: directory)
         let worker = BatchPhotoExporter(directory: directory, luts: folder, resources: resources)
         let invalid = BatchExportItem(

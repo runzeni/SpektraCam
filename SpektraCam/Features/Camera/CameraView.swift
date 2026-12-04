@@ -12,13 +12,22 @@ struct CameraView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appAccent) private var accent
     @State private var isLandscape = false
     @State private var verticalBarEdge: HorizontalEdge? = nil
     @State private var locksPortrait = AppDelegate.defaultLocksCameraToPortrait
     @State private var interfaceOrientation: UIInterfaceOrientation = .portrait
     @State private var portraitFinderWidth: CGFloat = 340
+    @State private var containerWidth: CGFloat = 393
+    @State private var navBarMargin: CGFloat? = nil
     @State private var glyphs = CameraGlyphRotation()
     private var systemVerticalBar: Bool { verticalBarEdge != nil }
+    private var portraitOuterMargin: CGFloat {
+        if systemVerticalBar { return 16 }
+        if let navBarMargin { return navBarMargin }
+        return WorkspaceGrid.defaultOuterMargin(
+            width: containerWidth, systemVerticalBar: false, isPad: !locksPortrait)
+    }
     private var wide: Bool { !locksPortrait && isLandscape }
     private var shutterOnRight: Bool {
         if let verticalBarEdge {
@@ -46,6 +55,7 @@ struct CameraView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .onNavigationBarMargin { navBarMargin = $0 }
             .toolbar(wide || systemVerticalBar ? .hidden : .visible, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !wide && systemVerticalBar {
@@ -101,7 +111,7 @@ struct CameraView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if !wide {
-                    let railWidth: CGFloat = systemVerticalBar ? max(240, portraitFinderWidth) : 380
+                    let railWidth: CGFloat = systemVerticalBar ? max(240, portraitFinderWidth) : 400
                     VStack(spacing: systemVerticalBar ? 8 : 14) {
                         importFailure
                         Group {
@@ -129,7 +139,7 @@ struct CameraView: View {
                         }
                     }
                     .frame(maxWidth: railWidth)
-                    .padding(.horizontal, systemVerticalBar ? 16 : 20)
+                    .padding(.horizontal, portraitOuterMargin)
                     .padding(.bottom, systemVerticalBar ? 4 : 12)
                     .frame(maxWidth: .infinity)
                 }
@@ -140,7 +150,10 @@ struct CameraView: View {
                 locksPortrait: $locksPortrait,
                 interfaceOrientation: $interfaceOrientation
             ).allowsHitTesting(false))
-        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isLandscape = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            isLandscape = size.width > size.height
+            if size.width > 0 { containerWidth = size.width }
+        }
         .onSystemVerticalBarEdge { verticalBarEdge = $0 }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(model.busy)
@@ -216,10 +229,9 @@ struct CameraView: View {
     private func wideViewfinder(verticalPadding: CGFloat) -> some View {
         CameraViewfinder(model: model, landscape: true) {
             if !ready { status }
-        }
-        .overlay(alignment: .topTrailing) {
+        } topTrailing: {
             if ready {
-                ezControl.padding(10)
+                ezControl(rotated: false).padding(10)
             }
         }
         .padding(.vertical, verticalPadding)
@@ -326,16 +338,17 @@ struct CameraView: View {
     // MARK: Viewfinder
 
     private var viewfinder: some View {
-        CameraViewfinder(model: model, landscape: false) {
+        let finderEdge = max(6, (containerWidth - portraitFinderWidth) * 0.5)
+        let trailingInset = locksPortrait ? max(10, portraitOuterMargin - finderEdge) : 10
+        return CameraViewfinder(model: model, landscape: false) {
             if !ready { status }
-        }
-            .overlay(alignment: .topTrailing) {
-                if ready {
-                    ezControl
-                        .rotationEffect(turn)
-                        .padding(10)
-                }
+        } topTrailing: {
+            if ready {
+                ezControl(rotated: true)
+                    .padding(.top, 10)
+                    .padding(.trailing, trailingInset)
             }
+        }
             .padding(.top, 2)
             .padding(.horizontal, 6)
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -673,7 +686,7 @@ struct CameraView: View {
                 busy: model.busy,
                 waitingForProcessing: model.isWaitingForProcessing,
                 dimsWhenDisabled: model.dimsDisabledShutter || model.held,
-                ezActive: model.ezEnabled,
+                ezActive: model.isEZActive,
                 animates: !reduceMotion)
         )
         // On hold, the shutter wakes the camera.
@@ -743,7 +756,7 @@ struct CameraView: View {
                                 defaultValue: "\(model.standardMegapixels) MP")
                         ).tag(false)
                     }
-                    .disabled(model.ezEnabled)
+                    .disabled(model.isEZActive)
                 }
             } label: {
                 if let angle {
@@ -785,32 +798,9 @@ struct CameraView: View {
         }
     }
 
-    private var ezControl: some View {
+    private func ezControl(rotated: Bool) -> some View {
         Menu {
-            ForEach(model.library.formulae.allOrdered) { formula in
-                Button {
-                    model.selectEZFormula(formula)
-                } label: {
-                    HStack {
-                        Text(formula.name)
-                        if model.ezEnabled && model.ezFormula?.id == formula.id {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-                .disabled(formula.problem(luts: model.library.luts) != nil)
-            }
-            Divider()
-            Button {
-                model.toggleEZDarkroom()
-            } label: {
-                Label(
-                    String(localized: "camera.ez.darkroom", defaultValue: "Apply Darkroom"),
-                    systemImage: model.ezApplyDarkroom ? "checkmark.circle.fill" : "circle"
-                )
-            }
-            if model.ezEnabled {
-                Divider()
+            if model.isEZActive {
                 Button(role: .destructive) {
                     model.ezEnabled = false
                     Haptics.selection()
@@ -821,36 +811,93 @@ struct CameraView: View {
                     )
                 }
             }
-        } label: {
-            Group {
-                if model.ezEnabled, let formula = model.ezFormula {
-                    HStack(spacing: 5) {
-                        Image(systemName: "flask.fill")
-                            .font(.caption.weight(.semibold))
-                        Text(verbatim: formula.name)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Color.accentColor, in: .capsule)
-                } else {
-                    Image(systemName: "flask")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .adaptiveGlassCapsule(interactive: true)
+            Toggle(
+                isOn: Binding(
+                    get: { model.ezApplyFrame },
+                    set: { next in
+                        if next != model.ezApplyFrame { model.toggleEZFrame() }
+                    })
+            ) {
+                Text(String(localized: "camera.ez.frame", defaultValue: "Apply Frame"))
+            }
+            Toggle(
+                isOn: Binding(
+                    get: { model.ezApplyDarkroom },
+                    set: { next in
+                        if next != model.ezApplyDarkroom { model.toggleEZDarkroom() }
+                    })
+            ) {
+                Text(String(localized: "camera.ez.darkroom", defaultValue: "Apply Darkroom"))
+            }
+            Picker(
+                String(localized: "camera.ez.storage", defaultValue: "EZ Storage"),
+                selection: $model.ezStorage
+            ) {
+                ForEach(CameraEZSettings.Storage.allCases) { item in
+                    Text(item.title).tag(item)
                 }
             }
-            .contentShape(.capsule)
+            .pickerStyle(.menu)
+            Divider()
+            if model.library.formulae.allOrdered.isEmpty {
+                Text(String(localized: "camera.ez.no_formulae", defaultValue: "No Saved Formulae"))
+            } else {
+                ForEach(model.library.formulae.allOrdered) { formula in
+                    Button {
+                        model.selectEZFormula(formula)
+                    } label: {
+                        HStack {
+                            Text(formula.name)
+                            if model.isEZActive && model.ezFormula?.id == formula.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                    .disabled(formula.problem(luts: model.library.luts) != nil)
+                }
+            }
+        } label: {
+            Group {
+                if model.isEZActive, let formula = model.ezFormula {
+                    QuarterTurnBox(degrees: rotated ? glyphDegrees : 0) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "flask.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(verbatim: formula.name)
+                                .font(.footnote.weight(.semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.onAccent)
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .frame(maxWidth: 210)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .background(accent.color, in: .capsule)
+                        .overlay {
+                            Capsule().strokeBorder(
+                                Color.white.opacity(accent == .mono ? 0.14 : 0.22),
+                                lineWidth: 0.75
+                            )
+                        }
+                        .contentShape(.capsule)
+                        .rotationEffect(rotated ? turn : .zero)
+                    }
+                } else {
+                    Image(systemName: "flask")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .rotationEffect(rotated ? turn : .zero)
+                        .modifier(CameraRoundControl())
+                }
+            }
         }
+        .menuOrder(.fixed)
         .disabled(model.busy)
         .accessibilityIdentifier("camera.ez")
         .accessibilityLabel(
-            model.ezEnabled
+            model.isEZActive
                 ? String(
                     localized: "camera.ez.active_label",
                     defaultValue: "EZ Mode: \(model.ezFormula?.name ?? "")")
@@ -1017,6 +1064,33 @@ private struct CameraHoldScreen: View {
         .buttonStyle(.plain).disabled(!held)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("camera.hold.screen")
+    }
+}
+
+/// Swap width and height when rotated a quarter turn so wide viewfinder pills stay inside `.topTrailing`.
+private struct QuarterTurnBox: Layout {
+    let degrees: Double
+
+    private var isQuarterTurn: Bool {
+        abs(Int(degrees.rounded())) % 180 == 90
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let ideal = subview.sizeThatFits(.unspecified)
+        return isQuarterTurn ? CGSize(width: ideal.height, height: ideal.width) : ideal
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        let ideal = subview.sizeThatFits(.unspecified)
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(ideal)
+        )
     }
 }
 

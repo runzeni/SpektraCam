@@ -7,8 +7,10 @@ struct CropCanvas: View {
     @Binding var selection: CropSelection
     @Binding var geometry: ImageGeometry
     var filmGateNormalizedRect: CGRect? = nil
+    var isStraightening = false
     @GestureState private var framingOrigin: CGSize?
     @GestureState private var dragOrigin: CGRect?
+    @State private var isDraggingCrop = false
 
     private var imageAspect: CGFloat { image.size.width / image.size.height }
 
@@ -33,13 +35,14 @@ struct CropCanvas: View {
                     path.addRect(frame)
                     path.addRect(crop)
                 }
-                .fill(.black.opacity(0.5), style: FillStyle(eoFill: true))
+                .fill(.black.opacity(0.58), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
                 cropGrid(in: crop)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                    .animation(.easeOut(duration: 0.14), value: isDraggingCrop)
 
                 if let gateRect = filmGateNormalizedRect {
                     let indicator = CGRect(
@@ -81,11 +84,47 @@ struct CropCanvas: View {
                         named: String(localized: "crop.move_down", defaultValue: "Move down")
                     ) { moveBy(x: 0, y: 0.02) }
 
+                ForEach(CropEdge.allCases) { edge in
+                    let span = edge.isVerticalAxis ? crop.width : crop.height
+                    if span >= 64 {
+                        let point = edge.position(in: crop)
+                        Capsule().fill(.white)
+                            .frame(
+                                width: edge.isVerticalAxis ? 18 : 3,
+                                height: edge.isVerticalAxis ? 3 : 18
+                            )
+                            .shadow(color: .black.opacity(0.65), radius: 2)
+                            .frame(
+                                width: edge.isVerticalAxis ? max(24, crop.width - 44) : 36,
+                                height: edge.isVerticalAxis ? 36 : max(24, crop.height - 44)
+                            )
+                            .contentShape(.rect)
+                            .position(point)
+                            .gesture(edgeResizeGesture(edge, in: frame.size))
+                            .accessibilityElement()
+                            .accessibilityLabel(edge.title)
+                            .accessibilityValue(cropDescription)
+                            .accessibilityIdentifier("crop.edge.\(edge.rawValue)")
+                            .accessibilityAdjustableAction { direction in
+                                let step: CGFloat = direction == .increment ? 0.02 : -0.02
+                                let delta: CGSize = switch edge {
+                                case .top: CGSize(width: 0, height: -step)
+                                case .bottom: CGSize(width: 0, height: step)
+                                case .left: CGSize(width: -step, height: 0)
+                                case .right: CGSize(width: step, height: 0)
+                                }
+                                selection.resizeEdge(
+                                    from: selection.normalizedRect, edge: edge,
+                                    by: delta, imageAspect: imageAspect
+                                )
+                            }
+                    }
+                }
+
                 ForEach(CropCorner.allCases) { corner in
                     let point = corner.position(in: crop)
-                    Circle().fill(.white)
-                        .frame(width: 12, height: 12)
-                        .shadow(color: .black.opacity(0.6), radius: 2)
+                    cornerBracket(corner)
+                        .shadow(color: .black.opacity(0.65), radius: 2)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                         .position(point)
@@ -107,7 +146,21 @@ struct CropCanvas: View {
                 }
             }
             .coordinateSpace(name: "cropCanvas")
+            .onDisappear { isDraggingCrop = false }
         }
+    }
+
+    private func cornerBracket(_ corner: CropCorner) -> some View {
+        let sx: CGFloat = corner.isLeft ? 1 : -1
+        let sy: CGFloat = corner.isTop ? 1 : -1
+        let arm: CGFloat = 16
+        return Path { path in
+            path.move(to: CGPoint(x: 22, y: 22 + sy * arm))
+            path.addLine(to: CGPoint(x: 22, y: 22))
+            path.addLine(to: CGPoint(x: 22 + sx * arm, y: 22))
+        }
+        .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .square, lineJoin: .miter))
+        .frame(width: 44, height: 44)
     }
 
     private var cropDescription: String {
@@ -129,18 +182,38 @@ struct CropCanvas: View {
     }
 
     private func cropGrid(in rect: CGRect) -> some View {
-        Path { path in
-            path.addRect(rect)
-            for third in 1...2 {
-                let x = rect.minX + rect.width * CGFloat(third) / 3
-                let y = rect.minY + rect.height * CGFloat(third) / 3
-                path.move(to: CGPoint(x: x, y: rect.minY))
-                path.addLine(to: CGPoint(x: x, y: rect.maxY))
-                path.move(to: CGPoint(x: rect.minX, y: y))
-                path.addLine(to: CGPoint(x: rect.maxX, y: y))
+        ZStack {
+            if isStraightening {
+                Path { path in
+                    for idx in 1..<9 where idx % 3 != 0 {
+                        let f = CGFloat(idx) / 9
+                        let x = rect.minX + rect.width * f
+                        let y = rect.minY + rect.height * f
+                        path.move(to: CGPoint(x: x, y: rect.minY))
+                        path.addLine(to: CGPoint(x: x, y: rect.maxY))
+                        path.move(to: CGPoint(x: rect.minX, y: y))
+                        path.addLine(to: CGPoint(x: rect.maxX, y: y))
+                    }
+                }
+                .stroke(.white.opacity(0.22), lineWidth: 0.75)
             }
+            Path { path in
+                for third in 1...2 {
+                    let x = rect.minX + rect.width * CGFloat(third) / 3
+                    let y = rect.minY + rect.height * CGFloat(third) / 3
+                    path.move(to: CGPoint(x: x, y: rect.minY))
+                    path.addLine(to: CGPoint(x: x, y: rect.maxY))
+                    path.move(to: CGPoint(x: rect.minX, y: y))
+                    path.addLine(to: CGPoint(x: rect.maxX, y: y))
+                }
+            }
+            .stroke(.white.opacity(isStraightening ? 0.62 : (isDraggingCrop ? 0.78 : 0.32)), lineWidth: 1)
+
+            Path { path in
+                path.addRect(rect)
+            }
+            .stroke(.white.opacity(0.90), lineWidth: 1.25)
         }
-        .stroke(.white.opacity(0.85), lineWidth: 1)
     }
 
     private func moveGesture(in size: CGSize) -> some Gesture {
@@ -155,6 +228,7 @@ struct CropCanvas: View {
                 }
             }
             .onChanged { value in
+                if !isDraggingCrop { isDraggingCrop = true }
                 if geometry.straightenDegrees != 0
                     && selection.normalizedRect == CropSelection.fullImage
                 {
@@ -173,8 +247,8 @@ struct CropCanvas: View {
                             width: value.translation.width / size.width,
                             height: value.translation.height / size.height))
                 }
-
             }
+            .onEnded { _ in isDraggingCrop = false }
     }
 
     private func resizeGesture(_ corner: CropCorner, in size: CGSize) -> some Gesture {
@@ -183,6 +257,7 @@ struct CropCanvas: View {
                 if origin == nil { origin = selection.normalizedRect }
             }
             .onChanged { value in
+                if !isDraggingCrop { isDraggingCrop = true }
                 selection.resize(
                     from: dragOrigin ?? selection.normalizedRect, corner: corner,
                     by: CGSize(
@@ -190,6 +265,24 @@ struct CropCanvas: View {
                         height: value.translation.height / size.height),
                     imageAspect: imageAspect)
             }
+            .onEnded { _ in isDraggingCrop = false }
+    }
+
+    private func edgeResizeGesture(_ edge: CropEdge, in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
+            .updating($dragOrigin) { _, origin, _ in
+                if origin == nil { origin = selection.normalizedRect }
+            }
+            .onChanged { value in
+                if !isDraggingCrop { isDraggingCrop = true }
+                selection.resizeEdge(
+                    from: dragOrigin ?? selection.normalizedRect, edge: edge,
+                    by: CGSize(
+                        width: value.translation.width / size.width,
+                        height: value.translation.height / size.height),
+                    imageAspect: imageAspect)
+            }
+            .onEnded { _ in isDraggingCrop = false }
     }
 
     private func moveBy(x: CGFloat, y: CGFloat) {

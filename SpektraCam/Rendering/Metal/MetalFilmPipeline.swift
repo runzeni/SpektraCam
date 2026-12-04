@@ -51,7 +51,7 @@ actor MetalFilmPipeline {
             "encode_image_srgb", "mix_images", "image_maximum", "boost_image", "grain_layers_image",
             "random_lognormal_image", "finish_grain_image", "apply_glare_image",
             "encode_monochrome_grain",
-            "film_edge_gate", "film_edge_transmission", "film_edge_density",
+            "film_edge_gate", "film_edge_transmission", "film_edge_density", "date_back_expose",
             "tile_downsample", "tile_sample_proxy", "proxy_crop",
         ] {
             guard let function = library.makeFunction(name: name) else { throw Failure.unavailable }
@@ -74,14 +74,15 @@ actor MetalFilmPipeline {
     func process(
         _ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline,
         stochastic: Bool = true, seed: UInt64 = 0, autoExposureEV: Double? = nil,
-        edge: FilmEdgeGeometry? = nil
+        edge: FilmEdgeGeometry? = nil, dateBack: DateBackPlan? = nil
     ) async throws -> Frame {
         try await beginFrame()
         defer { endFrame() }
         let started = ProcessInfo.processInfo.systemUptime
         let frame = try await renderBuffer(
             input, width: width, height: height, pipeline: pipeline,
-            stochastic: stochastic, seed: seed, autoExposureEV: autoExposureEV, edge: edge)
+            stochastic: stochastic, seed: seed, autoExposureEV: autoExposureEV, edge: edge,
+            dateBack: dateBack)
         let pixels = Array(
             UnsafeBufferPointer(
                 start: frame.image.contents().assumingMemoryBound(to: SIMD4<Float>.self),
@@ -94,13 +95,14 @@ actor MetalFilmPipeline {
     func processImage(
         _ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline,
         seed: UInt64 = 0, autoExposureEV: Double, grainMean: Bool = false,
-        edge: FilmEdgeGeometry? = nil
+        edge: FilmEdgeGeometry? = nil, dateBack: DateBackPlan? = nil
     ) async throws -> CGImage {
         try await beginFrame()
         defer { endFrame() }
         let frame = try await renderBuffer(
             input, width: width, height: height, pipeline: pipeline,
-            seed: seed, autoExposureEV: autoExposureEV, grainMean: grainMean, edge: edge)
+            seed: seed, autoExposureEV: autoExposureEV, grainMean: grainMean, edge: edge,
+            dateBack: dateBack)
         let owned = frame.image
         let data = Data(
             bytesNoCopy: owned.contents(), count: width * height * 16,
@@ -112,16 +114,17 @@ actor MetalFilmPipeline {
     /// Matching blurred expectations remove deterministic edge blur from the noise field.
     func processGrainPair(
         _ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline,
-        autoExposureEV: Double
+        autoExposureEV: Double, dateBack: DateBackPlan? = nil
     ) async throws -> (CGImage, CGImage) {
         try await beginFrame()
         defer { endFrame() }
         let mean = try await renderBuffer(
             input, width: width, height: height, pipeline: pipeline,
-            autoExposureEV: autoExposureEV, grainMean: true, grainDensityOnly: true)
+            autoExposureEV: autoExposureEV, grainMean: true, grainDensityOnly: true,
+            dateBack: dateBack)
         let noisy = try await renderBuffer(
             input, width: width, height: height, pipeline: pipeline,
-            autoExposureEV: autoExposureEV, grainDensityOnly: true)
+            autoExposureEV: autoExposureEV, grainDensityOnly: true, dateBack: dateBack)
         func image(_ owned: MTLBuffer) throws -> CGImage {
             let data = Data(
                 bytesNoCopy: owned.contents(), count: width * height * 16,
@@ -135,45 +138,47 @@ actor MetalFilmPipeline {
     /// Film result, sRGB-encoded with extended range. A byte store is the finished SDR image.
     func processImage(
         _ source: PixelStore, pipeline: FilmPipeline, seed: UInt64 = 0, autoExposureEV: Double,
-        edge: FilmEdgeGeometry? = nil, format: PixelStore.Format = .working,
-        tiling: Tiling = Tiling()
+        edge: FilmEdgeGeometry? = nil, dateBack: DateBackPlan? = nil,
+        format: PixelStore.Format = .working, tiling: Tiling = Tiling()
     ) async throws -> PixelStore {
         try await beginFrame()
         defer { endFrame() }
         return try await renderTiled(
             source, pipeline: pipeline, seed: seed, autoExposureEV: autoExposureEV, edge: edge,
-            format: format, tiling: tiling)
+            dateBack: dateBack, format: format, tiling: tiling)
     }
     /// Noisy and expected linear densities for LUT grain.
     func processGrainPair(
         _ source: PixelStore, pipeline: FilmPipeline, autoExposureEV: Double,
-        tiling: Tiling = Tiling()
+        dateBack: DateBackPlan? = nil, tiling: Tiling = Tiling()
     ) async throws -> (PixelStore, PixelStore) {
         try await beginFrame()
         defer { endFrame() }
         let working = PixelStore.Format.working
         let mean = try await renderTiled(
             source, pipeline: pipeline, autoExposureEV: autoExposureEV, grainMean: true,
-            grainDensityOnly: true, format: working, tiling: tiling)
+            grainDensityOnly: true, dateBack: dateBack, format: working, tiling: tiling)
         let noisy = try await renderTiled(
             source, pipeline: pipeline, autoExposureEV: autoExposureEV, grainDensityOnly: true,
-            format: working, tiling: tiling)
+            dateBack: dateBack, format: working, tiling: tiling)
         return (noisy, mean)
     }
     /// Linear RGB after the optical kernels only.
-    func processOptics(_ source: PixelStore, pipeline: FilmPipeline, tiling: Tiling = Tiling())
-        async throws -> PixelStore
-    {
+    func processOptics(
+        _ source: PixelStore, pipeline: FilmPipeline, dateBack: DateBackPlan? = nil,
+        tiling: Tiling = Tiling()
+    ) async throws -> PixelStore {
         try await beginFrame()
         defer { endFrame() }
         return try await renderTiled(
-            source, pipeline: pipeline, autoExposureEV: 0, opticsOnly: true, format: .working,
-            tiling: tiling)
+            source, pipeline: pipeline, autoExposureEV: 0, opticsOnly: true, dateBack: dateBack,
+            format: .working, tiling: tiling)
     }
     /// Check entry: the tiled graph on an in-memory image.
     func processTiled(
         _ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline,
-        stochastic: Bool = true, seed: UInt64 = 0, autoExposureEV: Double, tiling: Tiling
+        stochastic: Bool = true, seed: UInt64 = 0, autoExposureEV: Double,
+        dateBack: DateBackPlan? = nil, tiling: Tiling
     ) async throws -> [SIMD4<Float>] {
         guard input.count == width * height else { throw Failure.invalidShape }
         try await beginFrame()
@@ -182,22 +187,22 @@ actor MetalFilmPipeline {
         input.withUnsafeBytes { source.base.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
         let result = try await renderTiled(
             source, pipeline: pipeline, stochastic: stochastic, seed: seed,
-            autoExposureEV: autoExposureEV, format: .float, tiling: tiling)
+            autoExposureEV: autoExposureEV, dateBack: dateBack, format: .float, tiling: tiling)
         return Array(
             UnsafeBufferPointer(
                 start: result.base.assumingMemoryBound(to: SIMD4<Float>.self), count: input.count))
     }
 
     /// Reuse the verified optical kernels in linear RGB, without the film/print color transform.
-    func processOptics(_ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline)
-        async throws
-        -> CGImage
-    {
+    func processOptics(
+        _ input: [SIMD4<Float>], width: Int, height: Int, pipeline: FilmPipeline,
+        dateBack: DateBackPlan? = nil
+    ) async throws -> CGImage {
         try await beginFrame()
         defer { endFrame() }
         let frame = try await renderBuffer(
             input, width: width, height: height, pipeline: pipeline,
-            autoExposureEV: 0, opticsOnly: true)
+            autoExposureEV: 0, opticsOnly: true, dateBack: dateBack)
         let owned = frame.image
         let data = Data(
             bytesNoCopy: owned.contents(), count: width * height * 16,
@@ -270,7 +275,8 @@ actor MetalFilmPipeline {
         stochastic: Bool = true,
         seed: UInt64 = 0, autoExposureEV: Double? = nil, opticsOnly: Bool = false,
         grainMean: Bool = false,
-        grainDensityOnly: Bool = false, edge: FilmEdgeGeometry? = nil
+        grainDensityOnly: Bool = false, edge: FilmEdgeGeometry? = nil,
+        dateBack: DateBackPlan? = nil
     ) async throws -> BufferFrame {
         let started = ProcessInfo.processInfo.systemUptime
         let count = width * height
@@ -304,8 +310,8 @@ actor MetalFilmPipeline {
         let result = try encodeGraph(
             source: source, width: width, height: height, pipeline: pipeline, setup: setup,
             stochastic: stochastic, seed: seed, opticsOnly: opticsOnly, grainMean: grainMean,
-            grainDensityOnly: grainDensityOnly, edge: edge, command: command, pool: pool,
-            scratch: scratch, invalid: invalid, tile: nil)
+            grainDensityOnly: grainDensityOnly, edge: edge, dateBack: dateBack,
+            command: command, pool: pool, scratch: scratch, invalid: invalid, tile: nil)
         try Task.checkCancellation()
         let tail = command.rootCommandBuffer
         submitted = true
@@ -467,7 +473,7 @@ actor MetalFilmPipeline {
         _ source: PixelStore, pipeline: FilmPipeline, stochastic: Bool = true, seed: UInt64 = 0,
         autoExposureEV: Double, opticsOnly: Bool = false, grainMean: Bool = false,
         grainDensityOnly: Bool = false, edge: FilmEdgeGeometry? = nil,
-        format: PixelStore.Format, tiling: Tiling
+        dateBack: DateBackPlan? = nil, format: PixelStore.Format, tiling: Tiling
     ) async throws -> PixelStore {
         let width = source.width, height = source.height
         guard source.format.isFloatingPoint, width * height <= Int(UInt32.max) else {
@@ -486,7 +492,8 @@ actor MetalFilmPipeline {
         return try await renderTiles(
             run: run, setup: setup, pipeline: pipeline, stochastic: stochastic, seed: seed,
             opticsOnly: opticsOnly, grainMean: grainMean, grainDensityOnly: grainDensityOnly,
-            edge: edge, format: format, region: (0, 0, width, height), proxyPool: proxyPool
+            edge: edge, dateBack: dateBack, format: format, region: (0, 0, width, height),
+            proxyPool: proxyPool
         ) { _, _, _, _ in (source, 0, 0) }
     }
 
@@ -496,8 +503,8 @@ actor MetalFilmPipeline {
     private func renderTiles(
         run: Run, setup: Setup, pipeline: FilmPipeline, stochastic: Bool, seed: UInt64,
         opticsOnly: Bool, grainMean: Bool, grainDensityOnly: Bool, edge: FilmEdgeGeometry?,
-        format: PixelStore.Format, region: (x: Int, y: Int, w: Int, h: Int),
-        proxyPool: FilmFrameBuffers?,
+        dateBack: DateBackPlan? = nil, format: PixelStore.Format,
+        region: (x: Int, y: Int, w: Int, h: Int), proxyPool: FilmFrameBuffers?,
         fetch: (Int, Int, Int, Int) throws -> (store: PixelStore, x: Int, y: Int)
     ) async throws -> PixelStore {
         let width = run.imageWidth, height = run.imageHeight
@@ -541,8 +548,8 @@ actor MetalFilmPipeline {
                             source: input, width: w, height: h, pipeline: pipeline, setup: setup,
                             stochastic: stochastic, seed: seed, opticsOnly: opticsOnly,
                             grainMean: grainMean, grainDensityOnly: grainDensityOnly, edge: edge,
-                            command: command, pool: pool, scratch: scratch, invalid: invalid,
-                            tile: tile)
+                            dateBack: dateBack, command: command, pool: pool, scratch: scratch,
+                            invalid: invalid, tile: tile)
                     } catch is Barrier {
                         guard let payload, let pending = state.pending, let stage = pending.input,
                             let target = run.groups[pending.id]?.input
@@ -646,8 +653,9 @@ actor MetalFilmPipeline {
         let seed: UInt64
         /// The film-edge presentation, when the image is a strip canvas rather than a bare frame.
         var edge: FilmEdgeLayout? = nil
+        var dateBack: DateBackPlan? = nil
     }
-    private var regionCache: (key: RegionKey, run: Run, halo: Int, edge: FilmEdgeGeometry?)?
+    private var regionCache: (key: RegionKey, run: Run, halo: Int, edge: FilmEdgeGeometry?, dateBack: DateBackPlan?)?
 
     /// Prepare region rendering of a `width` x `height` image for one edit. Returns the halo, in
     /// pixels, that source rectangles must include, or nil when `proxy` (the whole image at
@@ -655,11 +663,11 @@ actor MetalFilmPipeline {
     func prepareRegion(
         width: Int, height: Int, factor: Int, pipeline: FilmPipeline, seed: UInt64 = 0,
         autoExposureEV: Double, tiling: Tiling = Tiling(), edge: FilmEdgeGeometry? = nil,
-        layout: FilmEdgeLayout? = nil, proxy: [SIMD4<Float>]?
+        layout: FilmEdgeLayout? = nil, dateBack: DateBackPlan? = nil, proxy: [SIMD4<Float>]?
     ) async throws -> Int? {
         let key = RegionKey(
             recipe: pipeline.recipe, width: width, height: height, factor: factor,
-            autoExposureEV: autoExposureEV, seed: seed, edge: layout)
+            autoExposureEV: autoExposureEV, seed: seed, edge: layout, dateBack: dateBack)
         if let cached = regionCache, cached.key == key { return cached.halo }
         guard let proxy else { return nil }
         try await beginFrame()
@@ -694,7 +702,7 @@ actor MetalFilmPipeline {
                 source: source, width: run.proxyWidth, height: run.proxyHeight,
                 pipeline: pipeline, setup: coarse, stochastic: true, seed: seed,
                 opticsOnly: false, grainMean: false, grainDensityOnly: false, edge: coarseEdge,
-                command: command, pool: pool, scratch: scratch, invalid: invalid,
+                dateBack: dateBack, command: command, pool: pool, scratch: scratch, invalid: invalid,
                 tile: Tile(x: 0, y: 0, run: run, probe: false, state: TileState()))
         } catch {
             let status = command.rootCommandBuffer.status
@@ -726,12 +734,12 @@ actor MetalFilmPipeline {
         _ = try await renderTiles(
             run: run, setup: detail, pipeline: pipeline, stochastic: true, seed: seed,
             opticsOnly: false, grainMean: false, grainDensityOnly: false, edge: edge,
-            format: .float, region: (0, 0, 1, 1), proxyPool: nil
+            dateBack: dateBack, format: .float, region: (0, 0, 1, 1), proxyPool: nil
         ) { _, _, w, h in
             halo = max(w, h) - 1
             return (try PixelStore(width: w, height: h, format: .float), 0, 0)
         }
-        regionCache = (key, run, halo, edge)
+        regionCache = (key, run, halo, edge, dateBack)
         return halo
     }
     /// Render `region` of a prepared image. `source` holds scene-linear pixels whose top-left
@@ -749,7 +757,7 @@ actor MetalFilmPipeline {
         return try await renderTiles(
             run: cached.run, setup: setup, pipeline: pipeline, stochastic: true, seed: key.seed,
             opticsOnly: false, grainMean: false, grainDensityOnly: false, edge: cached.edge,
-            format: format ?? source.format, region: region, proxyPool: nil
+            dateBack: cached.dateBack, format: format ?? source.format, region: region, proxyPool: nil
         ) { _, _, _, _ in (source, origin.x, origin.y) }
     }
 
@@ -897,9 +905,9 @@ actor MetalFilmPipeline {
     private func encodeGraph(
         source: MTLBuffer, width: Int, height: Int, pipeline: FilmPipeline, setup: Setup,
         stochastic: Bool, seed: UInt64, opticsOnly: Bool, grainMean: Bool,
-        grainDensityOnly: Bool, edge: FilmEdgeGeometry?, command: MPSCommandBuffer,
-        pool: FilmFrameBuffers, scratch: SpatialMetalKernels.Scratch, invalid: MTLBuffer,
-        tile: Tile?
+        grainDensityOnly: Bool, edge: FilmEdgeGeometry?, dateBack: DateBackPlan?,
+        command: MPSCommandBuffer, pool: FilmFrameBuffers, scratch: SpatialMetalKernels.Scratch,
+        invalid: MTLBuffer, tile: Tile?
     ) throws -> MTLBuffer {
         let count = width * height
         let pitch = setup.pitch
@@ -1288,6 +1296,24 @@ actor MetalFilmPipeline {
         }
         // The camera gate follows lens optics; halation can then expose intact rebate.
         try edgeNode("film_edge_gate", raw)
+        if let dateBack, (!dateBack.isOnFilmStrip || edge != nil) {
+            let fullW = capturing ? width : (tile?.run.imageWidth ?? width)
+            let fullH = capturing ? height : (tile?.run.imageHeight ?? height)
+            let gain = opticsOnly
+                ? dateBack.linearGain(isLinearScene: false)
+                : dateBack.emulsionGain(neutralExposure: edgeNeutral)
+            let dbUniforms = dateBack.gpuUniforms(fullWidth: fullW, fullHeight: fullH, gain: gain)
+            let enc = try encoder("date_back_expose", [raw])
+            dbUniforms.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+            if edgeValues.isEmpty {
+                var dummyEdge = SIMD4<Float>.zero
+                enc.setBytes(&dummyEdge, length: 16, index: 2)
+            } else {
+                edgeValues.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+            }
+            enc.setBytes(&edgeTile, length: 16, index: 3)
+            dispatch(enc, "date_back_expose")
+        }
         let halo = pipeline.halation
         func positive(_ v: RGB) -> Bool { v.x > 0 || v.y > 0 || v.z > 0 }
         func bounded(_ v: RGB) -> RGB { RGB(max(v.x, 1e-6), max(v.y, 1e-6), max(v.z, 1e-6)) }

@@ -127,13 +127,14 @@ nonisolated struct DeletedPhoto: Identifiable, Equatable, Sendable {
 /// Raise `standard` when tone/color/film/LUT/paper rendering changes for the same `EditRecipe`,
 /// or `filmSurface` when `FilmEdgeLayout`, `FilmEdgeDistress`, or `FilmEdgeRenderer` changes.
 nonisolated enum RenderCacheRevision {
-    static let standard = "v13-"
-    static let filmSurface = "v24-distress-"
+    static let standard = "v14-"
+    static let filmSurface = "v35-distress-"
 }
 
 /// Send value snapshots to views and file workers, not live database records.
 nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
     private static let filmEdgeMarker = Data("\"filmEdgeLayout\"".utf8)
+    private static let dateBackMarker = Data("\"dateBack\"".utf8)
     private static let distressMarker = Data("\"distress\"".utf8)
 
     let id: UUID
@@ -180,16 +181,23 @@ nonisolated struct LibraryPhoto: Identifiable, Equatable, Sendable {
 
     var date: Date { metadata.capturedAt ?? importedAt }
     var hasEdits: Bool { recipeData != nil }
+    var originalSnapshot: Self {
+        var copy = self
+        copy.recipeData = nil
+        copy.renderKey = "original"
+        return copy
+    }
     static func containsFilmEdge(_ recipeData: Data?) -> Bool {
         guard let data = recipeData, data.range(of: filmEdgeMarker) != nil else { return false }
         return (try? JSONDecoder().decode(EditRecipe.self, from: data))?.filmEdgeLayout != nil
     }
     static func containsSurfaceRender(_ recipeData: Data?) -> Bool {
         guard let data = recipeData,
-            data.range(of: filmEdgeMarker) != nil || data.range(of: distressMarker) != nil,
+            data.range(of: filmEdgeMarker) != nil || data.range(of: distressMarker) != nil
+                || data.range(of: dateBackMarker) != nil,
             let recipe = try? JSONDecoder().decode(EditRecipe.self, from: data)
         else { return false }
-        return recipe.needsDarkroomRender
+        return recipe.needsDarkroomRender || recipe.activeDateBack != nil
     }
     static func recipeData(_ recipe: EditRecipe) throws -> Data {
         let encoder = JSONEncoder()

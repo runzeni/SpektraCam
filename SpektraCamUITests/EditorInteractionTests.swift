@@ -136,10 +136,20 @@ final class EditorInteractionTests: XCTestCase {
         let develop = app.buttons["photo.develop"]
         let revert = app.buttons["photo.revert"]
         let delete = app.buttons["photo.delete"]
-        for btn in [export, star, develop, revert, delete] {
+        for btn in [export, star, revert, delete] {
             XCTAssertTrue(btn.exists, "Missing viewer bottomBar action: \(btn.identifier)")
-            XCTAssertEqual(btn.frame.height, develop.frame.height, accuracy: 4)
+            XCTAssertTrue(btn.isHittable, "Collapsed viewer bottomBar action: \(btn.identifier)")
+            XCTAssertEqual(btn.frame.height, export.frame.height, accuracy: 2)
         }
+        XCTAssertLessThanOrEqual(revert.frame.maxX, delete.frame.minX + 1)
+        XCTAssertTrue(develop.exists && develop.isHittable)
+        XCTAssertEqual(develop.frame.height, 44, accuracy: 2)
+        XCTAssertFalse(app.buttons["photo.compare"].exists)
+        let filmstrip = app.descendants(matching: .any)["photo.filmstrip"]
+        if filmstrip.exists {
+            XCTAssertLessThanOrEqual(develop.frame.maxY, filmstrip.frame.minY + 2)
+        }
+        XCTAssertEqual(develop.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2)
         let viewer = XCTAttachment(screenshot: app.screenshot())
         viewer.name = "Uniform photo page actions"
         viewer.lifetime = .keepAlways
@@ -530,6 +540,25 @@ final class EditorInteractionTests: XCTestCase {
         let revert = app.buttons["photo.revert"]
         XCTAssertTrue(revert.waitForExistence(timeout: 10))
         XCTAssertTrue(revert.isEnabled)
+        let develop = app.buttons["photo.develop"]
+        let compare = app.buttons["photo.compare"]
+        let info = app.buttons["photo.info"]
+        XCTAssertTrue(compare.exists && compare.isEnabled)
+        XCTAssertEqual(compare.frame.height, develop.frame.height, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(compare.frame.minY, info.frame.maxY - 1)
+        XCTAssertLessThan(compare.frame.maxY, app.windows.firstMatch.frame.midY)
+        XCTAssertEqual(compare.frame.maxX, info.frame.maxX, accuracy: 2)
+        XCTAssertFalse(compare.isSelected)
+        compare.tap()
+        XCTAssertTrue(compare.isSelected)
+        compare.tap()
+        XCTAssertFalse(compare.isSelected)
+        info.tap()
+        XCTAssertEqual(info.value as? String, "Expanded")
+        XCTAssertFalse(compare.isHittable)
+        info.tap()
+        XCTAssertEqual(info.value as? String, "Collapsed")
+        XCTAssertTrue(compare.isHittable)
         XCTAssertEqual(
             app.buttons["photo.export"].frame.height, app.buttons["photo.delete"].frame.height,
             accuracy: 2)
@@ -548,6 +577,7 @@ final class EditorInteractionTests: XCTestCase {
         confirm.tap()
         expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: revert)
         waitForExpectations(timeout: 10)
+        XCTAssertFalse(compare.exists)
     }
     @MainActor func testStraightenedCropCanReframe() throws {
         let app = openPhoto()
@@ -948,7 +978,7 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.back"].tap()
         XCTAssertTrue(app.buttons["photo.delete"].waitForExistence(timeout: 30))
         app.buttons["photo.delete"].tap()
-        app.buttons["Delete App Copy"].tap()
+        app.buttons["Delete Photo"].tap()
         XCTAssertTrue(app.buttons["library.import"].waitForExistence(timeout: 10))
         XCTAssertEqual(libraryPhotos(app).count, 0)
         app.terminate()
@@ -1375,6 +1405,10 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.export"].tap()
         XCTAssertTrue(app.buttons["darkroom.export"].waitForExistence(timeout: 5))
         app.buttons["darkroom.export"].tap()
+        XCTAssertTrue(app.buttons["Full"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["L"].exists && app.buttons["M"].exists && app.buttons["S"].exists)
+        XCTAssertTrue(app.buttons["Custom"].waitForExistence(timeout: 5))
+        app.buttons["Custom"].tap()
         XCTAssertTrue(app.buttons["Long edge"].waitForExistence(timeout: 5))
         app.buttons["Percent"].tap()
         XCTAssertLessThan(app.buttons["75 %"].frame.minX, app.buttons["50 %"].frame.minX)
@@ -1406,7 +1440,7 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertTrue(dimensionRow.isHittable)
         let dimensionText = ([dimensionRow.label, dimensionRow.value as? String ?? ""]
             + dimensionRow.staticTexts.allElementsBoundByIndex.map(\.label)).joined(separator: " ")
-        // "W × H px · N MP": the first two numbers are the pixel size.
+        // "W × H px · N MP · ...": the first two numbers are the pixel size.
         let dimensions = Array(dimensionText.components(separatedBy: " px").first.map {
             $0.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init) } ?? [])
         XCTAssertGreaterThanOrEqual(dimensions.count, 2)
@@ -1425,11 +1459,13 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["4 × 6"].waitForExistence(timeout: 5))
         app.buttons["4 × 6"].tap()
         app.buttons["darkroom.export"].tap()
+        XCTAssertTrue(app.buttons["Custom"].waitForExistence(timeout: 5))
+        app.buttons["Custom"].tap()
         XCTAssertTrue(app.buttons["Print"].waitForExistence(timeout: 5))
         app.buttons["Print"].tap()
         XCTAssertLessThan(app.buttons["360 ppi"].frame.minX, app.buttons["300 ppi"].frame.minX)
         XCTAssertLessThan(app.buttons["300 ppi"].frame.minX, app.buttons["240 ppi"].frame.minX)
-        app.buttons["Original"].tap()
+        app.buttons["Full"].tap()
     }
 
     @MainActor func testDarkroomLayoutHistoryAndReopening() {
@@ -1637,7 +1673,8 @@ final class EditorInteractionTests: XCTestCase {
         }
         if app.buttons["darkroom.expand"].value as? String == "Collapsed" { app.buttons["darkroom.expand"].tap() }
         XCTAssertTrue(app.descendants(matching: .any)["darkroom.gate.size"].exists, "Missing Gate size control")
-        XCTAssertFalse(app.buttons["darkroom.gate.rough"].exists, "Rough gate option should be removed")
+        XCTAssertTrue(app.buttons["darkroom.gate.rough"].exists, "Missing Rough gate option")
+        XCTAssertFalse(app.buttons["darkroom.gate.loose"].exists, "Legacy Loose gate option should be removed")
         let pending = app.progressIndicators["darkroom.edge.rendering"]
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: pending)
         waitForExpectations(timeout: 45)
@@ -1905,7 +1942,7 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.back"].tap()
         XCTAssertTrue(app.buttons["photo.delete"].waitForExistence(timeout: 15))
         app.buttons["photo.delete"].tap()
-        let deleteConfirmButton = app.buttons["Delete App Copy"]
+        let deleteConfirmButton = app.buttons["Delete Photo"]
         XCTAssertTrue(deleteConfirmButton.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["photo.delete.card"].exists)
         deleteConfirmButton.tap()
@@ -2045,7 +2082,7 @@ final class EditorInteractionTests: XCTestCase {
         saveShot("00_viewer_controls", app)
 
         deleteBtn.tap()
-        XCTAssertTrue(app.buttons["Delete App Copy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Delete Photo"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["photo.delete.card"].exists, "Custom delete card should be removed")
         saveShot("01_delete_native_dialog", app)
         if app.buttons["Cancel"].exists {
@@ -2057,7 +2094,7 @@ final class EditorInteractionTests: XCTestCase {
         }
         expectation(
             for: NSPredicate(format: "exists == false"),
-            evaluatedWith: app.buttons["Delete App Copy"])
+            evaluatedWith: app.buttons["Delete Photo"])
         waitForExpectations(timeout: 5)
 
         // 2. PhotoInfoPanel states over bright sky in Editor and Viewer.
@@ -2127,13 +2164,13 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["photo.info"].tap()
 
         // Switch to the 3000×2000 3:2 standard photo by deleting the first synthetic test copy.
-        if !app.buttons["Delete App Copy"].exists {
+        if !app.buttons["Delete Photo"].exists {
             deleteBtn.tap()
-            if app.buttons["Delete App Copy"].waitForExistence(timeout: 5) {
-                app.buttons["Delete App Copy"].tap()
+            if app.buttons["Delete Photo"].waitForExistence(timeout: 5) {
+                app.buttons["Delete Photo"].tap()
             }
         } else {
-            app.buttons["Delete App Copy"].tap()
+            app.buttons["Delete Photo"].tap()
         }
         XCTAssertTrue(app.buttons["photo.develop"].waitForExistence(timeout: 10))
         app.buttons["photo.develop"].tap()

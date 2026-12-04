@@ -65,7 +65,8 @@ final class FormulaTests: XCTestCase {
         name.tap()
         name.typeText("Tree test")
         XCTAssertEqual(app.switches["formula.save.part.look"].value as? String, "1")
-        XCTAssertEqual(app.switches["formula.save.part.exposure"].value as? String, "0")
+        XCTAssertEqual(app.switches["formula.save.part.frame"].value as? String, "0")
+        XCTAssertFalse(app.switches["formula.save.part.exposure"].exists)
         capture(app, "formula-save-sheet")
         app.buttons["formula.save.confirm"].tap()
         let tile = app.buttons["photo.formula.Tree test"]

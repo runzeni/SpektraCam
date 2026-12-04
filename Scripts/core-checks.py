@@ -46,6 +46,7 @@ checks['exposure'] = (checks['color-pipeline'][0], ['.'])
 checks['preview'] = (checks['metal-film'][0] + ['SourceImageRenderer','ToneRenderer','CubeLUT','PhotoExporter','GeometryRenderer','RenderMemoryBudget','FilmRenderResources','PhotoRenderer'], ['.'])
 checks['processed-export'] = (checks['preview'][0] + ['PhotoMetadata','ImportedPhoto'], ['.'])
 checks['bypass'] = checks['processed-export']
+checks['date-back'] = (checks['processed-export'][0], ['.'])
 checks['detail'] = (checks['processed-export'][0], ['.'])
 checks['stress-export'] = checks['processed-export']
 checks['contrast'] = checks['preview']
@@ -79,6 +80,8 @@ checks['camera'] = (list(dict.fromkeys(checks['library'][0] + ['PhotoMetadata','
 for files, arguments in checks.values():
  if any(f.startswith('Metal') or f == 'ToneRenderer' for f in files) and 'MetalDispatch' not in files: files.append('MetalDispatch')
  if any(f in files for f in ['MetalFilmPipeline','SourceImageRenderer','ToneRenderer']) and 'PixelStore' not in files: files.append('PixelStore')
+ if any(f in files for f in ['MetalFilmPipeline','PhotoRenderer']) and 'DateBackPlan' not in files: files.append('DateBackPlan')
+ if 'DateBackPlan' in files and 'DateBackGlyphs' not in files: files.append('DateBackGlyphs')
  if 'FormulaLibrary' in files and 'BuiltInFormulae' not in files: files.append('BuiltInFormulae')
  if 'EditRecipe' in files:
   for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink', 'PhotoMetadata', 'DateBackConfig']:
@@ -112,7 +115,7 @@ if args.simulator:
  if not booted: raise SystemExit('Boot a Simulator before using --simulator.')
  simulator = [simctl,'spawn',booted[0]]
  compiler += ['-target',platform.machine()+'-apple-ios17.0-simulator','-default-isolation','MainActor']
- for ui_dep in ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility','Haptics']:
+ for ui_dep in ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility','WorkspaceLayout','Haptics']:
   if ui_dep not in checks['precision'][0]: checks['precision'][0].append(ui_dep)
   if ui_dep not in checks['camera'][0]: checks['camera'][0].append(ui_dep)
 def resolve_argument(arg):

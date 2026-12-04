@@ -44,6 +44,18 @@ nonisolated struct PrintLayout: Codable, Equatable, Sendable {
             }
         }
         var isRotatable: Bool { self != .asImage && self != .square }
+        var matchingCropAspect: CropAspect? {
+            switch self {
+            case .asImage: nil
+            case .fourBySix: .threeTwo
+            case .fiveBySeven: .sevenFive
+            case .eightByTen: .fiveFour
+            case .square: .square
+            case .fourByFive: .fiveFour
+            case .elevenByFourteen: .fourteenEleven
+            case .a4: .isoA4
+            }
+        }
     }
     enum Orientation: String, Codable, Sendable { case automatic, portrait, landscape }
 
@@ -173,17 +185,25 @@ nonisolated enum Easel {
     }
     /// Blade edges, like the gate types: new machined blades, ordinary use, nicked and bent.
     enum Kind: String, Codable, CaseIterable, Sendable {
-        case precise, natural, worn
+        case precise, natural, rough
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            switch raw {
+            case "precise": self = .precise
+            case "rough", "worn": self = .rough
+            default: self = .natural
+            }
+        }
         var title: String {
             switch self {
             case .precise: String(localized: "darkroom.gate.precise", defaultValue: "Precise")
             case .natural: String(localized: "darkroom.gate.natural", defaultValue: "Natural")
-            case .worn: String(localized: "darkroom.easel.worn", defaultValue: "Worn")
+            case .rough: String(localized: "darkroom.gate.rough", defaultValue: "Rough")
             }
         }
         /// Amplitude of the wear profile, in millimetres on the film (× magnification on paper).
         var wear: Double {
-            switch self { case .precise: 0.004; case .natural: 0.009; case .worn: 0.02 }
+            switch self { case .precise: 0.004; case .natural: 0.009; case .rough: 0.02 }
         }
     }
     /// A hand-set easel lands a little off: up to this fraction of the sheet's long side.

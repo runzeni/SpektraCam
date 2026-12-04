@@ -262,16 +262,29 @@ nonisolated struct EditRecipe: Codable, Equatable, Sendable {
         }
         return copy
     }
+    var baseLookRecipe: Self {
+        var copy = processingRecipe
+        copy.dateBack = nil
+        copy.crop = CropSelection()
+        copy.geometry = ImageGeometry()
+        return copy
+    }
     var activeDateBack: DateBackConfig? {
         dateBack?.enabled == true ? dateBack : nil
     }
-    /// Stable digest representing everything a saved Formula can alter, excluding framing.
+    /// Stable digest representing everything a saved Formula can alter, excluding per-shot scene
+    /// exposure/white balance and per-photo crop offset/orientation.
     var formulaStateDigest: String {
         var normalized = self
-        normalized.crop = CropSelection()
+        normalized.crop = normalized.crop.portableFrame
         normalized.geometry = ImageGeometry()
         normalized.appliedFormula = nil
         normalized.dateBack = normalized.dateBack?.portableCopy
+        normalized.tone.exposureEV = 0
+        normalized.source.exposureEV = 0
+        normalized.source.warmth = 0
+        normalized.temperature = nil
+        normalized.removeDefaultOverrides()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(normalized) else { return "" }

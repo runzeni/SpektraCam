@@ -70,11 +70,14 @@ struct ZoomablePhoto: UIViewRepresentable {
         let single = UITapGestureRecognizer(
             target: context.coordinator, action: #selector(Coordinator.singleTap))
         single.require(toFail: tap)
+        single.isEnabled = onTap != nil
+        view.singleTapRecognizer = single
         view.addGestureRecognizer(single)
         return view
     }
     func updateUIView(_ view: PhotoScrollView, context: Context) {
         context.coordinator.onTap = onTap
+        view.singleTapRecognizer?.isEnabled = onTap != nil
         view.topAligned = topAligned
         view.topInset = topInset
         view.bottomInset = bottomInset
@@ -134,6 +137,7 @@ final class PhotoScrollView: UIScrollView {
     var zoomedTopInset: CGFloat = 0
     var zoomedBottomInset: CGFloat = 0
     var fitCenterY: CGFloat? = nil
+    weak var singleTapRecognizer: UITapGestureRecognizer?
     private var imageSize = CGSize.zero
     private var lastBounds = CGSize.zero
     private var pendingViewport: (zoom: CGFloat, center: CGPoint)?

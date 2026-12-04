@@ -1,5 +1,9 @@
 import CoreGraphics
+import CoreLocation
 import Foundation
+#if canImport(MapKit)
+import MapKit
+#endif
 import Observation
 import OSLog
 import SwiftData
@@ -44,6 +48,7 @@ import SwiftData
     @ObservationIgnored private var sources: [String: LibrarySchemaV2.PhotosSource] = [:]
     @ObservationIgnored private var pending: [UUID: EditRecipe] = [:]
     @ObservationIgnored private var saves: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var locationResolutionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var recoveryChain: Task<Void, Never>?
     /// The look last copied. Kept for this run of the app.
     private(set) var copiedLook: LookClip?
@@ -342,6 +347,7 @@ import SwiftData
             try? await files.removeFiles(imported)
             throw error
         }
+        resolveLocationIfNeeded(for: imported.id)
         return imported
     }
     private func rememberSource(_ identifier: String?, photoID: UUID) throws {
@@ -559,7 +565,7 @@ import SwiftData
             let saved = try? recipe(photo.id) ?? EditorDefaults.originalRecipe(temperature: nil),
             saved.upstreamRevision == formula.recipe.upstreamRevision
         else { return nil }
-        var next = formula.applied(to: saved, rawTarget: photo.isRAW)
+        var next = formula.applied(to: saved, rawTarget: photo.isRAW, rollRandomCaption: false)
         if photo.metadata.width > 0, photo.metadata.height > 0 {
             next.constrainFilmEdgeCrop(
                 imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
@@ -591,6 +597,9 @@ import SwiftData
                 continue
             }
             var next = base.taking(parts, from: source, rawTarget: photo.isRAW, partVersions: partVersions)
+            if parts.contains(.darkroom), let db = next.dateBack, db.randomPhrase, db.usesCaption {
+                next.dateBack?.autoboyPhrase = DateBackConfig.AutoboyPhrase.allCases.randomElement() ?? .iLoveYou
+            }
             if let meta = appliedFormula {
                 next.appliedFormula = EditRecipe.AppliedFormula(
                     id: meta.id, name: meta.name, baseDigest: next.formulaStateDigest)
@@ -726,6 +735,33 @@ import SwiftData
         try context.save()
         updatePhoto(try snapshot(for: record))
     }
+
+    private static var allowsAutomaticGeocoding: Bool {
+        Bundle.main.bundleIdentifier != nil
+            && !ProcessInfo.processInfo.arguments.contains("--ui-test-library")
+    }
+
+    func resolveLocationIfNeeded(for id: UUID) {
+        guard Self.allowsAutomaticGeocoding,
+              let item = photo(id),
+              item.locationName == nil,
+              let latitude = item.metadata.latitude,
+              let longitude = item.metadata.longitude
+        else { return }
+        if let active = locationResolutionTasks[id] {
+            _ = active
+            return
+        }
+        locationResolutionTasks[id] = Task { @MainActor [weak self] in
+            defer { self?.locationResolutionTasks[id] = nil }
+            let name = await PhotoLocationGeocoder.shared.resolve(
+                latitude: latitude, longitude: longitude)
+            guard !Task.isCancelled, let self, let name, !name.isEmpty,
+                  let current = self.photo(id), current.locationName == nil
+            else { return }
+            try? self.setLocationName(name, for: id)
+        }
+    }
     /// Soft-delete into Recently Deleted for 30 days, flushing pending edits atomically.
     func delete(_ ids: Set<UUID>) async throws {
         let targets = ids.filter { records[$0] != nil && !isDeleted($0) }
@@ -849,5 +885,127 @@ import SwiftData
             }
         }
         if purgedAny { await images.discardPreviews() }
+    }
+}
+
+private actor PhotoLocationGeocoder {
+    static let shared = PhotoLocationGeocoder()
+
+    struct GridKey: Hashable, Sendable {
+        let latBucket: Int
+        let lonBucket: Int
+
+        init(latitude: Double, longitude: Double) {
+            latBucket = Int((latitude * 500).rounded())
+            lonBucket = Int((longitude * 500).rounded())
+        }
+    }
+
+    private var cache: [GridKey: String] = [:]
+    private var inFlight: [GridKey: Task<String?, Never>] = [:]
+    private var lastNetworkAt: ContinuousClock.Instant?
+
+    func resolve(latitude: Double, longitude: Double) async -> String? {
+        let key = GridKey(latitude: latitude, longitude: longitude)
+        if let hit = cache[key] { return hit }
+        if let existing = inFlight[key] {
+            return await existing.value
+        }
+        let task = Task<String?, Never> {
+            let coordinate = CLLocation(latitude: latitude, longitude: longitude)
+            if let first = await self.performRateLimitedLookup(coordinate: coordinate) {
+                return first
+            }
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return nil }
+            return await self.performRateLimitedLookup(coordinate: coordinate)
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight[key] = nil
+        if let result, !result.isEmpty {
+            cache[key] = result
+        }
+        return result
+    }
+
+    private func performRateLimitedLookup(coordinate: CLLocation) async -> String? {
+        let clock = ContinuousClock()
+        if let last = lastNetworkAt {
+            let elapsed = last.duration(to: clock.now)
+            let minimumGap = Duration.milliseconds(350)
+            if elapsed < minimumGap {
+                try? await clock.sleep(for: minimumGap - elapsed)
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        lastNetworkAt = clock.now
+        return await Self.lookupPlaceName(for: coordinate)
+    }
+
+    private static func lookupPlaceName(for coordinate: CLLocation) async -> String? {
+        #if canImport(MapKit)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            guard let request = MKReverseGeocodingRequest(location: coordinate) else { return nil }
+            do {
+                let items = try await withTaskCancellationHandler {
+                    try await request.mapItems
+                } onCancel: {
+                    request.cancel()
+                }
+                if let item = items.first {
+                    let candidates: [String?] = [
+                        item.addressRepresentations?.cityWithContext,
+                        item.addressRepresentations?.regionName,
+                        item.name,
+                    ]
+                    return candidates
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first(where: { !$0.isEmpty })
+                }
+            } catch {
+                return nil
+            }
+            return nil
+        } else {
+            return await legacyLookupPlaceName(for: coordinate)
+        }
+        #else
+        return await legacyLookupPlaceName(for: coordinate)
+        #endif
+    }
+
+    @available(iOS, deprecated: 26.0)
+    @available(macOS, deprecated: 26.0)
+    private static func legacyLookupPlaceName(for coordinate: CLLocation) async -> String? {
+        let geocoder = CLGeocoder()
+        do {
+            let placemarks = try await withTaskCancellationHandler {
+                try await geocoder.reverseGeocodeLocation(coordinate)
+            } onCancel: {
+                geocoder.cancelGeocode()
+            }
+            if let placemark = placemarks.first {
+                let primaryParts = [
+                    placemark.locality ?? placemark.subLocality,
+                    placemark.administrativeArea ?? placemark.country,
+                ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !primaryParts.isEmpty {
+                    return primaryParts.joined(separator: ", ")
+                }
+                let fallbackCandidates: [String?] = [
+                    placemark.inlandWater,
+                    placemark.ocean,
+                    placemark.name,
+                ]
+                return fallbackCandidates
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first(where: { !$0.isEmpty })
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 }

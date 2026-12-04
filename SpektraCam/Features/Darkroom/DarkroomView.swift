@@ -6,6 +6,8 @@ struct DarkroomView: View {
     let image: UIImage
     /// Stacked puts the controls under the print; side by side puts them in a column beside it.
     var workspace = WorkspaceLayout.stacked
+    var outerMargin: CGFloat = 16
+    var systemVerticalBar = false
     @Binding var layout: PrintLayout?
     @Binding var edge: FilmEdgeLayout?
     @Binding var edgeSelection: FilmEdgeSelection?
@@ -16,6 +18,8 @@ struct DarkroomView: View {
     var renderedEdge: FilmEdgeLayout? = nil
     var resolvedType: FilmEdgeType = .negativePrint
     var adjustCrop: () -> Void = {}
+    var matchPaperCrop: () -> Void = {}
+    var selectedTab: Binding<Tab?>? = nil
     var printSourceSize: CGSize? = nil
     var imageReady = true
     var imageSubRect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -23,6 +27,7 @@ struct DarkroomView: View {
     var canvasFillRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onEdgeEditingChanged: (Bool) -> Void = { _ in }
+    var onDateEditingChanged: (Bool) -> Void = { _ in }
     var onDiscreteLayoutChange: ((PrintLayout?) -> Void)? = nil
     var onDiscreteEdgeChange: ((FilmEdgeLayout?) -> Void)? = nil
     var onDiscreteCleanDistressChange: ((FilmEdgeDistress?) -> Void)? = nil
@@ -41,8 +46,13 @@ struct DarkroomView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("darkroom.light.on") private var tableLit = true
     @State private var expanded = false
-    @State private var tab: Tab = .cleanPrint
-    private enum Tab: String { case cleanPrint, filmEdge, distress, date }
+    @State private var fallbackTab: Tab = .cleanPrint
+    enum Tab: String { case cleanPrint, filmEdge, distress, date }
+    private var activeTab: Tab { selectedTab?.wrappedValue ?? fallbackTab }
+    private func setTab(_ next: Tab) {
+        fallbackTab = next
+        selectedTab?.wrappedValue = next
+    }
     private var resolvedLoupeAnchor: Binding<CGPoint?> { loupeAnchor ?? $fallbackLoupeAnchor }
     /// A film-edge enlarger print starts on 5 × 7; anything else starts as the photo itself.
     private var current: PrintLayout {
@@ -61,58 +71,103 @@ struct DarkroomView: View {
         return isEnlargerPrint ? .enlarger(frame: activeEdge.easelFrame(canvas: sourceSize)) : .scan
     }
 
+    private static let lightBoxPaperInset: CGFloat = 13
+
     var body: some View {
         GeometryReader { proxy in
-            Group {
-                if workspace == .sideBySide {
-                    HStack(spacing: 12) {
-                        preview
-                        inspector(height: nil).frame(width: WorkspaceLayout.panelWidth(in: proxy.size.width))
-                    }
-                    .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
-                } else {
-                    let collapsedHeight = min(202, max(160, proxy.size.height * 0.42))
-                    let expandedHeight = min(400, max(collapsedHeight, proxy.size.height - 156))
-                    let collapsedReserve = 36 + 8 + collapsedHeight + 14
-                    ZStack(alignment: .bottom) {
-                        preview
-                            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, collapsedReserve)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { expanded = false }
-                            }
-                            .allowsHitTesting(expanded)
-                            .accessibilityHidden(true)
-                        inspector(height: expanded ? expandedHeight : collapsedHeight)
-                            .padding(.horizontal, 12).padding(.bottom, 8)
+            ZStack {
+                LightTableBackdrop(lit: tableLit)
+                Group {
+                    if workspace == .sideBySide {
+                        let topInset: CGFloat = systemVerticalBar ? 10 : WorkspaceGrid.topOverlayOffset
+                        HStack(spacing: WorkspaceGrid.columnSpacing) {
+                            preview(
+                                paperInsets: EdgeInsets(
+                                    top: Self.lightBoxPaperInset,
+                                    leading: Self.lightBoxPaperInset,
+                                    bottom: Self.lightBoxPaperInset,
+                                    trailing: 2),
+                                controlInsets: EdgeInsets(
+                                    top: topInset,
+                                    leading: outerMargin,
+                                    bottom: WorkspaceGrid.sideBySideBottomGap,
+                                    trailing: 0))
+                            inspector(height: nil)
+                                .frame(width: WorkspaceLayout.panelWidth(in: proxy.size.width))
+                                .padding(.top, topInset)
+                                .padding(.bottom, WorkspaceGrid.sideBySideBottomGap)
+                                .padding(.trailing, systemVerticalBar ? outerMargin : 0)
+                        }
+                    } else {
+                        let collapsedHeight = min(202, max(160, proxy.size.height * 0.42))
+                        let expandedHeight = min(400, max(collapsedHeight, proxy.size.height - 156))
+                        let collapsedReserve = 36 + 8 + collapsedHeight + 14
+                        ZStack(alignment: .bottom) {
+                            preview(
+                                paperInsets: EdgeInsets(
+                                    top: Self.lightBoxPaperInset,
+                                    leading: Self.lightBoxPaperInset,
+                                    bottom: collapsedReserve,
+                                    trailing: Self.lightBoxPaperInset),
+                                controlInsets: EdgeInsets(
+                                    top: 12,
+                                    leading: outerMargin,
+                                    bottom: collapsedReserve,
+                                    trailing: outerMargin))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { expanded = false }
+                                }
+                                .allowsHitTesting(expanded)
+                                .accessibilityHidden(true)
+                            inspector(height: expanded ? expandedHeight : collapsedHeight)
+                                .padding(.horizontal, outerMargin)
+                                .padding(.bottom, WorkspaceGrid.stackedBottomGap)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { LightTableBackdrop(lit: tableLit) }
         }
-        .onAppear { tab = edge != nil ? .filmEdge : .cleanPrint }
+        .onAppear {
+            if let saved = selectedTab?.wrappedValue {
+                if saved == .filmEdge && edge == nil {
+                    setTab(.cleanPrint)
+                } else if saved == .cleanPrint && edge != nil {
+                    setTab(.filmEdge)
+                } else {
+                    setTab(saved)
+                }
+            } else {
+                setTab(edge != nil ? .filmEdge : .cleanPrint)
+            }
+        }
         .onChange(of: edge != nil) { oldHasEdge, hasEdge in
-            if oldHasEdge && !hasEdge && cleanDistress.wrappedValue == nil && tab != .date {
-                tab = .cleanPrint
-            } else if tab != .distress && tab != .date {
-                tab = hasEdge ? .filmEdge : .cleanPrint
+            if oldHasEdge && !hasEdge && cleanDistress.wrappedValue == nil && activeTab != .date {
+                setTab(.cleanPrint)
+            } else if activeTab != .distress && activeTab != .date {
+                setTab(hasEdge ? .filmEdge : .cleanPrint)
             }
         }
         .onDisappear { onEditingChanged(false) }
     }
 
-    private var preview: some View {
+    private func preview(paperInsets: EdgeInsets, controlInsets: EdgeInsets) -> some View {
         PrintPreview(image: imageReady ? image : nil, imageSize: sourceSize, layout: current, content: content,
+                     paperInsets: paperInsets,
                      imageSubRect: imageSubRect, canvasFill: canvasFill, canvasFillRect: canvasFillRect,
                      paperColor: (isEnlargerPrint && imageReady && canvasFill == nil) ? PaperTone.color(of: image) : .white,
                      loupeImage: loupeImage, loupeRefining: loupeRefining, loupeWidth: loupeWidth,
                      loupePatch: loupePatch, onLoupeInspect: onLoupeInspect,
                      showLoupe: showLoupe, tableLit: tableLit, loupeAnchor: resolvedLoupeAnchor)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottomLeading) { LightTableSwitch(lit: $tableLit) }
+            .overlay(alignment: .bottomLeading) {
+                LightTableSwitch(lit: $tableLit)
+                    .padding(.leading, controlInsets.leading)
+                    .padding(.bottom, controlInsets.bottom)
+            }
             .overlay(alignment: .topLeading) {
                 Button(showLoupe ? String(localized: "darkroom.hide_loupe", defaultValue: "Hide loupe")
                                  : String(localized: "darkroom.show_loupe", defaultValue: "Show loupe"),
@@ -124,6 +179,8 @@ struct DarkroomView: View {
                 .photoActionStyle(selected: showLoupe)
                 .accessibilityAddTraits(showLoupe ? .isSelected : [])
                 .accessibilityIdentifier("darkroom.loupe.toggle")
+                .padding(.leading, controlInsets.leading)
+                .padding(.top, controlInsets.top)
             }
     }
 
@@ -139,9 +196,9 @@ struct DarkroomView: View {
                         (.date, String(localized: "darkroom.date", defaultValue: "Date")),
                     ],
                     selection: Binding(
-                        get: { tab },
+                        get: { activeTab },
                         set: { next in
-                            tab = next
+                            setTab(next)
                             switch next {
                             case .cleanPrint:
                                 if edge != nil {
@@ -161,9 +218,10 @@ struct DarkroomView: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    switch tab {
+                    switch activeTab {
                     case .cleanPrint:
                         paperControls
+                        cleanPrintFramingRow
                         if showsEasel { easelControls }
                     case .filmEdge:
                         edgeControls
@@ -175,13 +233,15 @@ struct DarkroomView: View {
                         dateBackControls
                     }
                 }
-                .font(.footnote).padding(16)
+                .font(.footnote)
+                .padding(.horizontal, WorkspaceGrid.panelHorizontalPadding)
+                .padding(.vertical, WorkspaceGrid.panelVerticalPadding)
             }
             .accessibilityIdentifier("darkroom.controls")
             .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil, alignment: .top)
             .frame(height: height, alignment: .top)
             .clipped()
-            .adaptiveGlassRect(cornerRadius: 24)
+            .adaptiveGlassRect(cornerRadius: WorkspaceGrid.inspectorCornerRadius)
         }
     }
 
@@ -256,6 +316,16 @@ struct DarkroomView: View {
                         set: { frame in setEdge { $0.setFrame35(frame) } }),
                     prefix: "darkroom.edge.frame35.",
                     surface: .inPanel)
+                if (edge ?? fallbackEdge).frame35 == .panorama {
+                    AdaptiveToggle(
+                        String(localized: "darkroom.frame35.crop_panorama", defaultValue: "Crop panorama bars"),
+                        isOn: Binding(
+                            get: { (edge ?? fallbackEdge).panoramaCropped },
+                            set: { cropped in setDiscreteEdge { $0.panoramaCropped = cropped } }
+                        )
+                    )
+                    .accessibilityIdentifier("darkroom.edge.cropPanorama")
+                }
                 PanelTabs(
                     options: [
                         (.auto, String(localized: "common.auto", defaultValue: "Auto")),
@@ -313,6 +383,10 @@ struct DarkroomView: View {
         let cfg = dateConfig
         let styles = cfg.resolvedStylesAvailable(for: edge)
         let activeStyle = styles.contains(cfg.style) ? cfg.style : cfg.resolvedStyle
+        let activeKind = cfg.imprintKind
+        let showsDateFormat = activeStyle.isRebate || activeKind == .date || activeKind == .dateAndCaption
+        let showsCaption = !activeStyle.isRebate && (activeKind == .caption || activeKind == .dateAndCaption)
+        let showsCustomDate = cfg.content.isDateFormat || activeKind == .dateAndCaption
         return VStack(alignment: .leading, spacing: 12) {
             AdaptiveToggle(
                 String(localized: "darkroom.date.enable", defaultValue: "Date & Data Back"),
@@ -330,141 +404,322 @@ struct DarkroomView: View {
                     options: styles.map { ($0, $0.title) },
                     selection: Binding(
                         get: { activeStyle },
-                        set: { nextStyle in setDiscreteDateBack { $0.style = nextStyle; $0.enabled = true } }
+                        set: { nextStyle in setDiscreteDateBack { $0.selectStyle(nextStyle) } }
                     ),
                     prefix: "darkroom.date.style.",
+                    isSelectionActive: cfg.enabled,
                     surface: .inPanel
                 )
             }
 
-            HStack {
-                Text(String(localized: "darkroom.date.format", defaultValue: "Format"))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    ForEach(DateBackConfig.ContentMode.allCases) { mode in
-                        Button(mode.title) {
+            if cfg.enabled {
+                if !activeStyle.isRebate {
+                    PanelTabs(
+                        options: DateBackConfig.ImprintKind.allCases.map { ($0, $0.title) },
+                        selection: Binding(
+                            get: { activeKind },
+                            set: { nextKind in setDiscreteDateBack { $0.selectImprintKind(nextKind) } }
+                        ),
+                        prefix: "darkroom.date.mode.",
+                        surface: .inPanel
+                    )
+                }
+
+                if showsDateFormat {
+                    let dateOptions: [DateBackConfig.ContentMode] = activeStyle.isRebate
+                        ? [.exifSummary] + DateBackConfig.ContentMode.dateFormats
+                        : DateBackConfig.ContentMode.dateFormats
+                    let currentMode = dateOptions.contains(cfg.content) ? cfg.content : .yyMMDD
+                    HStack {
+                        Text(String(localized: "darkroom.date.format", defaultValue: "Format"))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Menu {
+                            ForEach(dateOptions) { mode in
+                                Button(mode.title) {
+                                    setDiscreteDateBack {
+                                        if mode == .exifSummary {
+                                            $0.selectImprintKind(.exif)
+                                        } else {
+                                            $0.selectDateContent(mode)
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(currentMode.title)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.14), in: .capsule)
+                        }
+                        .menuOrder(.fixed)
+                        .accessibilityIdentifier("darkroom.date.content")
+                    }
+                }
+
+                if showsCaption {
+                    HStack {
+                        Text(String(localized: "darkroom.date.preset_phrase", defaultValue: "Caption"))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Menu {
+                            Section {
+                                Button {
+                                    setDiscreteDateBack {
+                                        $0.randomPhrase = true
+                                        $0.rerollPhrase()
+                                        $0.enabled = true
+                                    }
+                                } label: {
+                                    if cfg.randomPhrase {
+                                        Label(
+                                            String(
+                                                localized: "darkroom.date.random_caption",
+                                                defaultValue: "Random"),
+                                            systemImage: "checkmark")
+                                    } else {
+                                        Text(
+                                            String(
+                                                localized: "darkroom.date.random_caption",
+                                                defaultValue: "Random"))
+                                    }
+                                }
+                                .accessibilityIdentifier("darkroom.date.phrase.random")
+                            }
+                            Section {
+                                ForEach(DateBackConfig.AutoboyPhrase.sectionEnglish) { phrase in
+                                    Button(phrase.stampText) {
+                                        setDiscreteDateBack {
+                                            $0.randomPhrase = false
+                                            $0.autoboyPhrase = phrase
+                                            $0.enabled = true
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(verbatim: "English")
+                            }
+                            Section {
+                                ForEach(DateBackConfig.AutoboyPhrase.sectionJapanese) { phrase in
+                                    Button(phrase.stampText) {
+                                        setDiscreteDateBack {
+                                            $0.randomPhrase = false
+                                            $0.autoboyPhrase = phrase
+                                            $0.enabled = true
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(verbatim: "日本語")
+                            }
+                            Section {
+                                ForEach(DateBackConfig.AutoboyPhrase.sectionSpanish) { phrase in
+                                    Button(phrase.stampText) {
+                                        setDiscreteDateBack {
+                                            $0.randomPhrase = false
+                                            $0.autoboyPhrase = phrase
+                                            $0.enabled = true
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(verbatim: "Español")
+                            }
+                            Section {
+                                ForEach(DateBackConfig.AutoboyPhrase.sectionFrench) { phrase in
+                                    Button(phrase.stampText) {
+                                        setDiscreteDateBack {
+                                            $0.randomPhrase = false
+                                            $0.autoboyPhrase = phrase
+                                            $0.enabled = true
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(verbatim: "Français")
+                            }
+                            Section {
+                                ForEach(DateBackConfig.AutoboyPhrase.sectionGerman) { phrase in
+                                    Button(phrase.stampText) {
+                                        setDiscreteDateBack {
+                                            $0.randomPhrase = false
+                                            $0.autoboyPhrase = phrase
+                                            $0.enabled = true
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(verbatim: "Deutsch")
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if cfg.randomPhrase {
+                                    Text(
+                                        String(
+                                            localized: "darkroom.date.random_caption",
+                                            defaultValue: "Random"))
+                                    Text(verbatim: "·").foregroundStyle(.secondary)
+                                }
+                                Text(cfg.autoboyPhrase.stampText)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.14), in: .capsule)
+                        }
+                        .menuOrder(.fixed)
+                        .accessibilityIdentifier("darkroom.date.phrase")
+                        Button(
+                            String(
+                                localized: "darkroom.date.reroll_caption",
+                                defaultValue: "Randomize caption"),
+                            systemImage: "dice"
+                        ) {
                             setDiscreteDateBack {
-                                $0.content = mode
+                                $0.rerollPhrase()
                                 $0.enabled = true
                             }
                         }
+                        .panelIconButton()
+                        .accessibilityIdentifier("darkroom.date.phraseSeed")
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(cfg.content.title)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color.secondary.opacity(0.14), in: .capsule)
                 }
-                .accessibilityIdentifier("darkroom.date.content")
-            }
 
-            if cfg.content == .autoboyCaption {
-                HStack {
-                    Text(String(localized: "darkroom.date.preset_phrase", defaultValue: "Caption"))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Menu {
-                        ForEach(DateBackConfig.AutoboyPhrase.allCases) { phrase in
-                            Button(phrase.stampText) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(String(localized: "darkroom.date.tone", defaultValue: "LED Spectrum"))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    PanelTabs(
+                        options: DateBackConfig.LEDTone.allCases.map { ($0, $0.title) },
+                        selection: Binding(
+                            get: { cfg.ledTone },
+                            set: { tone in
                                 setDiscreteDateBack {
-                                    $0.autoboyPhrase = phrase
                                     $0.enabled = true
+                                    $0.ledTone = tone
                                 }
                             }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(cfg.autoboyPhrase.stampText)
-                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.14), in: .capsule)
-                    }
-                    .accessibilityIdentifier("darkroom.date.phrase")
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(String(localized: "darkroom.date.tone", defaultValue: "LED Spectrum"))
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                PanelTabs(
-                    options: DateBackConfig.LEDTone.allCases.map { ($0, $0.title) },
-                    selection: Binding(
-                        get: { cfg.ledTone },
-                        set: { tone in setDiscreteDateBack { $0.ledTone = tone } }
-                    ),
-                    prefix: "darkroom.date.tone.",
-                    surface: .inPanel
-                )
-            }
-
-            NumericControl(
-                title: String(localized: "darkroom.date.intensity", defaultValue: "Exposure"),
-                value: Binding(
-                    get: { cfg.intensity },
-                    set: { v in setDateBack { $0.intensity = min(max(v, -1.5), 1.5) } }
-                ),
-                range: -1.5...1.5, step: 0.1, minimum: -1.5, maximum: 1.5, unit: "EV",
-                identifier: "darkroom.date.intensity", defaultValue: 0.0, fillOrigin: 0.0,
-                onEditingChanged: onEditingChanged)
-
-            NumericControl(
-                title: String(localized: "darkroom.date.glow", defaultValue: "Halation Glow"),
-                value: Binding(
-                    get: { cfg.glow * 100 },
-                    set: { v in setDateBack { $0.glow = min(max(v / 100, 0), 1) } }
-                ),
-                range: 0...100, step: 5, minimum: 0, maximum: 100, unit: "%",
-                identifier: "darkroom.date.glow", defaultValue: 50, fillOrigin: 0,
-                onEditingChanged: onEditingChanged)
-
-            if !cfg.resolvedStyle.isRebate {
-                PanelTabs(
-                    options: DateBackConfig.Corner.allCases.map { ($0, $0.title) },
-                    selection: Binding(
-                        get: { cfg.corner },
-                        set: { corner in setDiscreteDateBack { $0.corner = corner } }
-                    ),
-                    prefix: "darkroom.date.corner.",
-                    surface: .inPanel
-                )
-                AdaptiveToggle(
-                    String(localized: "darkroom.date.vertical_fixed", defaultValue: "Rotate on vertical frame"),
-                    isOn: Binding(
-                        get: { cfg.cameraFixedVerticalRotation },
-                        set: { rotated in setDiscreteDateBack { $0.cameraFixedVerticalRotation = rotated } }
+                        ),
+                        prefix: "darkroom.date.tone.",
+                        surface: .inPanel
                     )
-                )
-                .accessibilityIdentifier("darkroom.date.vertical")
-            }
+                }
 
-            if !cfg.content.requiresAlphaMatrix {
-                AdaptiveToggle(
-                    String(localized: "darkroom.date.custom_date", defaultValue: "Custom date"),
-                    isOn: Binding(
-                        get: { cfg.overrideDate != nil },
-                        set: { custom in
-                            setDiscreteDateBack {
-                                $0.overrideDate = custom ? (captureDate ?? Date()) : nil
+                NumericControl(
+                    title: String(localized: "darkroom.date.intensity", defaultValue: "Exposure"),
+                    value: Binding(
+                        get: { cfg.intensity },
+                        set: { v in
+                            setDateBack {
+                                $0.enabled = true
+                                $0.intensity = min(max(v, -1.5), 1.5)
                             }
                         }
+                    ),
+                    range: -1.5...1.5, step: 0.1, minimum: -1.5, maximum: 1.5, unit: "EV",
+                    identifier: "darkroom.date.intensity", defaultValue: 0.0, fillOrigin: 0.0,
+                    onEditingChanged: onDateEditingChanged)
+
+                NumericControl(
+                    title: String(localized: "darkroom.date.size", defaultValue: "Size"),
+                    value: Binding(
+                        get: { cfg.resolvedScale * 100 },
+                        set: { v in
+                            setDateBack {
+                                $0.enabled = true
+                                $0.scale = min(max(v / 100, DateBackConfig.scaleRange.lowerBound),
+                                               DateBackConfig.scaleRange.upperBound)
+                            }
+                        }
+                    ),
+                    range: 60...160, step: 5, minimum: 60, maximum: 160, unit: "%",
+                    identifier: "darkroom.date.size", defaultValue: 100, fillOrigin: 100,
+                    onEditingChanged: onDateEditingChanged)
+
+                if !activeStyle.isRebate {
+                    if cfg.isEffectiveDual {
+                        PanelTabs(
+                            options: DateBackConfig.DualArrangement.allCases.map { ($0, $0.title) },
+                            selection: Binding(
+                                get: { cfg.dualArrangement },
+                                set: { arrangement in
+                                    setDiscreteDateBack {
+                                        $0.enabled = true
+                                        $0.dualArrangement = arrangement
+                                    }
+                                }
+                            ),
+                            prefix: "darkroom.date.dual.",
+                            surface: .inPanel
+                        )
+                    } else {
+                        PanelTabs(
+                            options: DateBackConfig.Corner.allCases.map { ($0, $0.title) },
+                            selection: Binding(
+                                get: { cfg.corner },
+                                set: { corner in
+                                    setDiscreteDateBack {
+                                        $0.enabled = true
+                                        $0.corner = corner
+                                    }
+                                }
+                            ),
+                            prefix: "darkroom.date.corner.",
+                            surface: .inPanel
+                        )
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(String(localized: "darkroom.date.vertical_hold", defaultValue: "Vertical Hold"))
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        PanelTabs(
+                            options: DateBackConfig.VerticalHold.allCases.map { ($0, $0.title) },
+                            selection: Binding(
+                                get: { cfg.verticalHold },
+                                set: { hold in
+                                    setDiscreteDateBack {
+                                        $0.enabled = true
+                                        $0.verticalHold = hold
+                                    }
+                                }
+                            ),
+                            prefix: "darkroom.date.hold.",
+                            surface: .inPanel
+                        )
+                    }
+                }
+
+                if showsCustomDate {
+                    AdaptiveToggle(
+                        String(localized: "darkroom.date.custom_date", defaultValue: "Custom date"),
+                        isOn: Binding(
+                            get: { cfg.overrideDate != nil },
+                            set: { custom in
+                                setDiscreteDateBack {
+                                    $0.enabled = true
+                                    $0.overrideDate = custom ? (captureDate ?? Date()) : nil
+                                }
+                            }
+                        )
                     )
-                )
-                .accessibilityIdentifier("darkroom.date.customDateToggle")
-                if let chosen = cfg.overrideDate {
-                    DatePicker(
-                        String(localized: "darkroom.date.date_picker", defaultValue: "Stamp Date"),
-                        selection: Binding(
-                            get: { chosen },
-                            set: { newDate in setDiscreteDateBack { $0.overrideDate = newDate } }
-                        ),
-                        displayedComponents: cfg.content == .dateAndTime ? [.date, .hourAndMinute] : [.date]
-                    )
-                    .datePickerStyle(.compact)
-                    .accessibilityIdentifier("darkroom.date.picker")
+                    .accessibilityIdentifier("darkroom.date.customDateToggle")
+                    if let chosen = cfg.overrideDate {
+                        DatePicker(
+                            String(localized: "darkroom.date.date_picker", defaultValue: "Stamp Date"),
+                            selection: Binding(
+                                get: { chosen },
+                                set: { newDate in
+                                    setDiscreteDateBack {
+                                        $0.enabled = true
+                                        $0.overrideDate = newDate
+                                    }
+                                }
+                            ),
+                            displayedComponents: cfg.content == .dateAndTime ? [.date, .hourAndMinute] : [.date]
+                        )
+                        .datePickerStyle(.compact)
+                        .accessibilityIdentifier("darkroom.date.picker")
+                    }
                 }
             }
         }
@@ -815,6 +1070,50 @@ struct DarkroomView: View {
             .capsuleActionButton()
             .accessibilityIdentifier("darkroom.edge.adjustCrop")
     }
+    private var cleanPrintFramingRow: some View {
+        let imageAspect = sourceSize.width / max(1, sourceSize.height)
+        let sheetAspect = current.paperAspect(imageAspect: imageAspect)
+        let canMatchPaper = current.paper != .asImage && abs(imageAspect - sheetAspect) > 0.012
+        let dims = "\(Int(sourceSize.width.rounded())) × \(Int(sourceSize.height.rounded()))"
+        let summary = Text(dims)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .accessibilityIdentifier("darkroom.clean.cropSummary")
+        let matchButton = Button(
+            String(localized: "darkroom.clean.match_paper", defaultValue: "Match paper"),
+            systemImage: "aspectratio",
+            action: matchPaperCrop
+        )
+        .capsuleActionButton()
+        .accessibilityIdentifier("darkroom.clean.matchPaper")
+        let cleanCropButton = Button(
+            String(localized: "darkroom.edge.adjust_crop", defaultValue: "Adjust crop"),
+            systemImage: "crop",
+            action: adjustCrop
+        )
+        .capsuleActionButton()
+        .accessibilityIdentifier("darkroom.clean.adjustCrop")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Divider().padding(.vertical, 2)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    summary
+                    Spacer(minLength: 8)
+                    if canMatchPaper { matchButton }
+                    cleanCropButton
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    summary
+                    HStack(spacing: 8) {
+                        if canMatchPaper { matchButton }
+                        cleanCropButton
+                    }
+                }
+            }
+        }
+    }
 
     // MARK: Paper — the sheet and the easel's white border.
     private var paperControls: some View {
@@ -895,6 +1194,7 @@ private struct PrintPreview: View {
     let imageSize: CGSize
     let layout: PrintLayout
     var content = PrintGeometry.Content.picture
+    var paperInsets = EdgeInsets(top: 13, leading: 13, bottom: 13, trailing: 13)
     var imageSubRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     var canvasFill: Color? = nil
     var canvasFillRect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -916,11 +1216,15 @@ private struct PrintPreview: View {
             ZStack {
                 if let geometry = PrintGeometry(imageSize: imageSize, layout: layout, longEdge: 1000, content: content) {
                     let blades = bladeMask(geometry)
-                    let fit = min(max(1, viewport.size.width - 44) / geometry.paperSize.width,
-                                  max(1, viewport.size.height - 36) / geometry.paperSize.height)
+                    let availW = max(1, viewport.size.width - paperInsets.leading - paperInsets.trailing)
+                    let availH = max(1, viewport.size.height - paperInsets.top - paperInsets.bottom)
+                    let fit = min(availW / geometry.paperSize.width,
+                                  availH / geometry.paperSize.height)
                     let paper = CGSize(width: geometry.paperSize.width * fit, height: geometry.paperSize.height * fit)
-                    let paperFrame = CGRect(x: (viewport.size.width - paper.width) / 2,
-                                            y: (viewport.size.height - paper.height) / 2,
+                    let centerX = paperInsets.leading + availW / 2
+                    let centerY = paperInsets.top + availH / 2
+                    let paperFrame = CGRect(x: centerX - paper.width / 2,
+                                            y: centerY - paper.height / 2,
                                             width: paper.width, height: paper.height)
                     let loupeCenter = DarkroomLoupe.resolvedCenter(
                         anchor: loupeAnchor, paperFrame: paperFrame, bounds: viewport.size
@@ -931,7 +1235,7 @@ private struct PrintPreview: View {
                                imageSubRect: imageSubRect, canvasFill: canvasFill, canvasFillRect: canvasFillRect,
                                paper: paperColor, blades: blades)
                     .shadow(color: .black.opacity(0.18), radius: 7, x: 0, y: 4)
-                    .position(x: viewport.size.width / 2, y: viewport.size.height / 2)
+                    .position(x: centerX, y: centerY)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(String(localized: "darkroom.print_preview", defaultValue: "Print preview"))
                     .accessibilityValue(layout.paper.title + ", " + (geometry.paperSize.width > geometry.paperSize.height

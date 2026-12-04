@@ -27,12 +27,14 @@ struct AppInformationView: View {
     @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @AppStorage(CameraModel.rememberFlashKey) private var rememberFlash = false
     @AppStorage(CameraModel.gridKey) private var showCameraGrid = true
+    @AppStorage(CameraEZSettings.applyFrameKey) private var ezApplyFrame = true
     @AppStorage(CameraEZSettings.applyDarkroomKey) private var ezApplyDarkroom = true
-    @AppStorage(CameraEZSettings.storageKey) private var ezStorage = CameraEZSettings.Storage.keepInLibrary.rawValue
-    @AppStorage(CameraEZSettings.qualityKey) private var ezQuality = CameraEZSettings.ExportQuality.full.rawValue
+    @AppStorage(CameraEZSettings.storageKey) private var ezStorage = CameraEZSettings.Storage.both.rawValue
+    @AppStorage(CameraEZSettings.sizeTierKey) private var ezSizeTier = PhotoExporter.SizeTier.large.rawValue
     @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
+    @AppStorage(PhotoExporter.sizeStorageKey) private var defaultExportSize = PhotoExporter.Size.original.rawValue
     @AppStorage(PhotoExporter.formatStorageKey) private var defaultExportFormat = PhotoExporter.Format.jpeg.rawValue
-    @AppStorage(PhotoExporter.qualityStorageKey) private var defaultExportQuality = 1.0
+    @AppStorage(PhotoExporter.qualityStorageKey) private var defaultExportQuality = PhotoExporter.QualityPreset.high.rawValue
     @AppStorage(PhotoExporter.namingStorageKey) private var defaultExportNaming = PhotoExporter.ExportNamingMode.spektraCam.rawValue
     @Environment(\.appAccent) private var accent
     @Environment(\.dismiss) private var dismiss
@@ -127,13 +129,21 @@ struct AppInformationView: View {
                         if !enabled { UserDefaults.standard.removeObject(forKey: "camera.flashOn") }
                     }
                     Toggle(
+                        String(localized: "camera.ez.apply_frame", defaultValue: "EZ · Apply Frame"),
+                        isOn: $ezApplyFrame
+                    )
+                    .accessibilityIdentifier("about.ezApplyFrame")
+                    Toggle(
                         String(localized: "camera.ez.apply_darkroom", defaultValue: "EZ · Apply Darkroom"),
                         isOn: $ezApplyDarkroom
                     )
                     .accessibilityIdentifier("about.ezApplyDarkroom")
                     Picker(
                         String(localized: "camera.ez.storage", defaultValue: "EZ Storage"),
-                        selection: $ezStorage
+                        selection: Binding(
+                            get: { (CameraEZSettings.Storage(storedValue: ezStorage) ?? .both).rawValue },
+                            set: { ezStorage = $0 }
+                        )
                     ) {
                         ForEach(CameraEZSettings.Storage.allCases) { item in
                             Text(item.title).tag(item.rawValue)
@@ -142,11 +152,11 @@ struct AppInformationView: View {
                     .id(accent)
                     .accessibilityIdentifier("about.ezStorage")
                     Picker(
-                        String(localized: "camera.ez.quality", defaultValue: "EZ Export Quality"),
-                        selection: $ezQuality
+                        String(localized: "camera.ez.quality", defaultValue: "EZ Export Size"),
+                        selection: $ezSizeTier
                     ) {
-                        ForEach(CameraEZSettings.ExportQuality.allCases) { item in
-                            Text(item.title).tag(item.rawValue)
+                        ForEach(PhotoExporter.SizeTier.allCases) { item in
+                            Text(item.settingsTitle).tag(item.rawValue)
                         }
                     }
                     .id(accent)
@@ -209,6 +219,28 @@ struct AppInformationView: View {
                     .accessibilityIdentifier("about.compareUsesCrop")
                 }
                 Section(String(localized: "common.export", defaultValue: "Export")) {
+                    let selectedSize = PhotoExporter.Size(rawValue: defaultExportSize) ?? .original
+                    let selectedTierRaw = selectedSize.tier?.rawValue ?? "__custom__"
+                    Picker(
+                        String(localized: "about.export_default_size", defaultValue: "Default size"),
+                        selection: Binding(
+                            get: { selectedTierRaw },
+                            set: { next in
+                                if let tier = PhotoExporter.SizeTier(rawValue: next) {
+                                    defaultExportSize = tier.exportSize.rawValue
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(PhotoExporter.SizeTier.allCases) { tier in
+                            Text(tier.settingsTitle).tag(tier.rawValue)
+                        }
+                        if selectedSize.tier == nil {
+                            Text(String(localized: "export.size.custom", defaultValue: "Custom")).tag("__custom__")
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.exportSize")
                     Picker(
                         String(localized: "export.format", defaultValue: "Format"),
                         selection: $defaultExportFormat
@@ -222,12 +254,14 @@ struct AppInformationView: View {
                     if defaultExportFormat == PhotoExporter.Format.jpeg.rawValue {
                         Picker(
                             String(localized: "export.quality", defaultValue: "Quality"),
-                            selection: $defaultExportQuality
+                            selection: Binding(
+                                get: { PhotoExporter.QualityPreset.nearest(to: defaultExportQuality) },
+                                set: { defaultExportQuality = $0.rawValue }
+                            )
                         ) {
-                            Text(verbatim: "100%").tag(1.0)
-                            Text(verbatim: "95%").tag(0.95)
-                            Text(verbatim: "90%").tag(0.9)
-                            Text(verbatim: "80%").tag(0.8)
+                            ForEach(PhotoExporter.QualityPreset.allCases) { preset in
+                                Text(preset.title).tag(preset)
+                            }
                         }
                         .id(accent)
                         .accessibilityIdentifier("about.exportQuality")
@@ -356,6 +390,7 @@ private struct LicensesView: View {
         ("SpektraCam · GPLv3", "LICENSE"),
         ("spektrafilm · CC BY-SA 4.0", "SPEKTRAFILM_LICENSE"),
         ("Colour · Random123", "ThirdPartyNotices"),
+        ("Inter · SIL OFL 1.1", "INTER_LICENSE"),
     ]
     var body: some View {
         List {

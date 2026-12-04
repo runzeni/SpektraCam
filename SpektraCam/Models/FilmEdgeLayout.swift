@@ -7,26 +7,28 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     enum Format: String, Codable, CaseIterable, Sendable { case film35, roll120 }
     var format = Format.film35
     enum Frame35: String, Codable, CaseIterable, Sendable {
-        case full, half
+        case full, half, panorama
         var title: String {
             switch self {
             case .full: String(localized: "darkroom.frame35.full", defaultValue: "Full")
             case .half: String(localized: "darkroom.frame35.half", defaultValue: "Half")
+            case .panorama: String(localized: "darkroom.frame35.panorama", defaultValue: "Panorama")
             }
         }
     }
     var frame35 = Frame35.full
+    var panoramaCropped = false
     var apertureScale = 1.0
     static let apertureScaleRange = 0.96...1.04
     /// Physical film frame choice across 135 and 120 formats.
     enum FrameChoice: String, CaseIterable, Identifiable, Sendable {
-        case film35Full, film35Half, roll645, roll66, roll67, roll69
+        case film35Full, film35Half, film35Panorama, roll645, roll66, roll67, roll69
         var id: Self { self }
-        static let section135: [Self] = [.film35Full, .film35Half]
+        static let section135: [Self] = [.film35Full, .film35Half, .film35Panorama]
         static let section120: [Self] = [.roll645, .roll66, .roll67, .roll69]
         var format: Format {
             switch self {
-            case .film35Full, .film35Half: .film35
+            case .film35Full, .film35Half, .film35Panorama: .film35
             case .roll645, .roll66, .roll67, .roll69: .roll120
             }
         }
@@ -34,6 +36,7 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
             switch self {
             case .film35Full: String(localized: "crop.frame135.full", defaultValue: "Full frame")
             case .film35Half: String(localized: "crop.frame135.half", defaultValue: "Half frame")
+            case .film35Panorama: String(localized: "crop.frame135.panorama", defaultValue: "Panorama")
             case .roll645: RollFrame.six45.title
             case .roll66: RollFrame.six6.title
             case .roll67: RollFrame.six7.title
@@ -47,7 +50,11 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     var frameChoice: FrameChoice {
         switch format {
         case .film35:
-            return frame35 == .half ? .film35Half : .film35Full
+            switch frame35 {
+            case .full: return .film35Full
+            case .half: return .film35Half
+            case .panorama: return .film35Panorama
+            }
         case .roll120:
             switch rollFrame {
             case .six45: return .roll645
@@ -65,6 +72,9 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
         case .film35Half:
             format = .film35
             frame35 = .half
+        case .film35Panorama:
+            format = .film35
+            frame35 = .panorama
         case .roll645:
             format = .roll120
             rollFrame = .six45
@@ -155,9 +165,9 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     static let easelMargin = 0.025
     /// The nominal easel opening inside an enlarger-print canvas of `size`, in unit coordinates.
     func easelFrame(canvas size: CGSize) -> CGRect {
-        let halfLong = max(nominalGateAlong, nominalGateAcross) / 2 / printZoom
-        let halfShort = min(nominalGateAlong, nominalGateAcross) / 2 / printZoom
-        let margin = Self.easelMargin * max(nominalGateAlong, nominalGateAcross)
+        let halfLong = max(nominalGateAlong, carrierNominalAcross) / 2 / printZoom
+        let halfShort = min(nominalGateAlong, carrierNominalAcross) / 2 / printZoom
+        let margin = Self.easelMargin * max(nominalGateAlong, carrierNominalAcross)
         let long = halfLong / (halfLong + margin), short = halfShort / (halfShort + margin)
         let (fx, fy) = size.width >= size.height ? (long, short) : (short, long)
         return CGRect(x: (1 - fx) / 2, y: (1 - fy) / 2, width: fx, height: fy)
@@ -165,7 +175,9 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     /// Rebate shown beyond the frame on film (positive) or picture cropped (negative), in mm,
     /// at the frame's ends and along its sides.
     var easelBorder: (ends: Double, sides: Double) {
-        (nominalGateAlong / 2 / printZoom - gateAlong / 2, nominalGateAcross / 2 / printZoom - gateAcross / 2)
+        let frameAcross = carrierNominalAcross * apertureScale
+        return (nominalGateAlong / 2 / printZoom - gateAlong / 2,
+                carrierNominalAcross / 2 / printZoom - frameAcross / 2)
     }
     /// A new film edge: Natural gate, calibrated 101.5% 135 full-frame aperture, Lab scan handling.
     static func newDefault(seed: UInt32 = UInt32.random(in: 1...UInt32.max)) -> Self {
@@ -179,7 +191,15 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     static let previewFallback: Self = newDefault(seed: 1)
     /// Nominal format gate along and across the film, in mm (carrier/easel/scan reference).
     var nominalGateAlong: Double { format == .film35 ? (frame35 == .half ? 18 : 36) : rollFrame.along }
-    var nominalGateAcross: Double { format == .film35 ? 24 : 56 }
+    var nominalGateAcross: Double { format == .film35 ? (frame35 == .panorama ? 13 : 24) : 56 }
+    /// Physical 35 mm track width inside KS/BH sprockets (24 mm even when masked to 13 mm panorama).
+    var stripNominalAcross: Double { format == .film35 ? 24 : nominalGateAcross }
+    /// Nominal carrier/easel/scanner frame width across the film (mm).
+    /// Standard 135 Panorama keeps the full 24 mm 135 frame (with 5.5 mm unexposed masks)
+    /// unless `panoramaCropped` is enabled.
+    var carrierNominalAcross: Double {
+        (format == .film35 && frame35 == .panorama && !panoramaCropped) ? 24 : nominalGateAcross
+    }
     /// Actual camera gate along and across the film, in mm.
     var gateAlong: Double { nominalGateAlong * apertureScale }
     var gateAcross: Double { nominalGateAcross * apertureScale }
@@ -187,7 +207,13 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     var gateSize: CGSize { CGSize(width: max(gateAlong, gateAcross), height: min(gateAlong, gateAcross)) }
     var isSquare: Bool { gateAlong == gateAcross }
     var cropAspect: CropAspect {
-        if format == .film35 { return frame35 == .half ? .fourThree : .threeTwo }
+        if format == .film35 {
+            switch frame35 {
+            case .full: return .threeTwo
+            case .half: return .fourThree
+            case .panorama: return .panorama135
+            }
+        }
         switch rollFrame { case .six45: return .roll645; case .six6: return .rollSquare; case .six7: return .roll67; case .six9: return .threeTwo }
     }
     func gateTitle(portrait: Bool) -> String {
@@ -280,12 +306,13 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
     }
     init() {}
     enum CodingKeys: String, CodingKey {
-        case format, frame35, apertureScale, cinePerforations, sourcePerforations, rollFrame, rollGate, gate, distress, printZoom, scanZoom
+        case format, frame35, panoramaCropped, apertureScale, cinePerforations, sourcePerforations, rollFrame, rollGate, gate, distress, printZoom, scanZoom
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         if format != .film35 { try c.encode(format, forKey: .format) }
         if frame35 != .full { try c.encode(frame35, forKey: .frame35) }
+        if panoramaCropped { try c.encode(true, forKey: .panoramaCropped) }
         if abs(apertureScale - 1.0) > 1e-9 { try c.encode(apertureScale, forKey: .apertureScale) }
         if sourcePerforations == .cineBH { try c.encode(true, forKey: .cinePerforations) }
         if sourcePerforations != .auto { try c.encode(sourcePerforations, forKey: .sourcePerforations) }
@@ -300,6 +327,7 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         format = try values.decodeIfPresent(Format.self, forKey: .format) ?? .film35
         frame35 = try values.decodeIfPresent(Frame35.self, forKey: .frame35) ?? .full
+        panoramaCropped = try values.decodeIfPresent(Bool.self, forKey: .panoramaCropped) ?? false
         let decodedScale = try values.decodeIfPresent(Double.self, forKey: .apertureScale) ?? 1.0
         apertureScale = decodedScale.isFinite
             ? min(max(decodedScale, Self.apertureScaleRange.lowerBound), Self.apertureScaleRange.upperBound)
@@ -319,12 +347,12 @@ nonisolated struct FilmEdgeLayout: Codable, Equatable, Sendable {
            !dc.contains(.burnCoverage)
         {
             let ha = nominalGateAlong / 2 + (format == .film35 ? 1.0 : 2.0)
-            let ht = nominalGateAcross / 2 + (format == .film35 ? 1.35 : 2.0)
+            let ht = stripNominalAcross / 2 + (format == .film35 ? 1.35 : 2.0)
             let perim = 4 * (ha + ht)
             let s = (distress.leakPosition - floor(distress.leakPosition)) * perim
             let alongEntry = (s >= 2 * ha && s < 2 * ha + 2 * ht) || (s >= 4 * ha + 2 * ht)
             let rebate = alongEntry ? (format == .film35 ? 1.0 : 2.0) : (format == .film35 ? 1.35 : 2.0)
-            let span = alongEntry ? nominalGateAlong : nominalGateAcross
+            let span = alongEntry ? nominalGateAlong : stripNominalAcross
             distress.burnCoverage = min(max((distress.leakSize - rebate) / max(span, 1), 0), 1)
         }
         let zoom = try values.decodeIfPresent(Double.self, forKey: .printZoom) ?? 0.93
@@ -418,12 +446,12 @@ nonisolated struct FilmFrameCropSession: Equatable, Sendable {
 /// setup's inherent misalignment and film flatness. Engineering values, not camera measurements.
 nonisolated struct FilmEdgeGate: Codable, Equatable, Sendable {
     enum Kind: String, Codable, CaseIterable, Sendable {
-        case precise, natural, loose
+        case precise, natural, rough
         var title: String {
             switch self {
             case .precise: String(localized: "darkroom.gate.precise", defaultValue: "Precise")
             case .natural: String(localized: "darkroom.gate.natural", defaultValue: "Natural")
-            case .loose: String(localized: "darkroom.gate.loose", defaultValue: "Loose")
+            case .rough: String(localized: "darkroom.gate.rough", defaultValue: "Rough")
             }
         }
     }
@@ -441,7 +469,7 @@ nonisolated struct FilmEdgeGate: Codable, Equatable, Sendable {
         switch kind {
         case .precise: softness = 0.03; wear = 0.02; holderBlur = 0.06; holderDetail = 0.2; tilt = 0; bulge = 0
         case .natural: break
-        case .loose: softness = 0.05; wear = 0.04; holderBlur = 0.16; holderDetail = 0.5; tilt = 0; bulge = 0
+        case .rough: softness = 0.05; wear = 0.04; holderBlur = 0.16; holderDetail = 0.5; tilt = 0; bulge = 0
         }
     }
     var kind: Kind? {
@@ -454,7 +482,7 @@ nonisolated struct FilmEdgeGate: Codable, Equatable, Sendable {
             switch candidate {
             case .precise: return false
             case .natural: return tilt == 0.2 && bulge == 0.25
-            case .loose: return tilt == 0.5 && bulge == 0.6
+            case .rough: return tilt == 0.5 && bulge == 0.6
             }
         }
     }
@@ -577,11 +605,19 @@ nonisolated struct FilmEdgeDistress: Codable, Equatable, Sendable {
         return sign * Double(steps * 5) / 100.0
     }
 
-    /// Independent deterministic signed film curl within ±20% in 1% steps.
+    /// Independent deterministic signed film curl within ±20% … ±30% in 1% steps.
     static func labBulge(seed: UInt32) -> Double {
         let h = FilmEdgeGeometry.streamSeed(seed, 72)
         let sign: Double = (h & 1) == 0 ? 1 : -1
-        let percent = 4 + Int((h >> 1) % 17)  // 4% ... 20% in 1% steps
+        let percent = 20 + Int((h >> 1) % 11)  // 20% ... 30% in 1% steps
+        return sign * Double(percent) / 100.0
+    }
+
+    /// Independent deterministic signed film curl for Old camera within ±50% … ±80% in 1% steps.
+    static func wornBulge(seed: UInt32) -> Double {
+        let h = FilmEdgeGeometry.streamSeed(seed, 73)
+        let sign: Double = (h & 1) == 0 ? 1 : -1
+        let percent = 50 + Int((h >> 1) % 31)  // 50% ... 80% in 1% steps
         return sign * Double(percent) / 100.0
     }
 
@@ -609,7 +645,8 @@ nonisolated struct FilmEdgeDistress: Codable, Equatable, Sendable {
                 d.edgeFog = 0.20
                 d.scratches = 0.10
             case .worn:
-                d.tilt = 1; d.bulge = 0.3; d.carrierRoughness = 0.08; d.holeVariation = 0.5
+                d.tilt = 1; d.bulge = FilmEdgeDistress.wornBulge(seed: seed)
+                d.carrierRoughness = 0.08; d.holeVariation = 0.5
                 d.edgeFog = 0.3; d.leak = 0.3; d.leakSize = 10; d.warmth = 0.7
                 d.dust = 0.4; d.scratches = 1
             case .leaky:
@@ -726,6 +763,8 @@ nonisolated struct FilmEdgeDistress: Codable, Equatable, Sendable {
         if current == .lab && revision >= 5 {
             tilt = Self.labTilt(seed: newSeed)
             bulge = Self.labBulge(seed: newSeed)
+        } else if current == .worn && revision >= 5 {
+            bulge = Self.wornBulge(seed: newSeed)
         }
     }
     /// Reroll the active light leak or roll-start burn (`烧片头`), enabling it if currently off,
@@ -1031,7 +1070,8 @@ nonisolated struct FilmEdgeGeometry: Sendable {
         // film, so a landscape 645 picture sits on a vertical strip.
         portrait = (imageSize.height > imageSize.width) == (layout.gateAlong >= layout.gateAcross)
         let nominalAlong = layout.nominalGateAlong
-        let nominalAcross = layout.nominalGateAcross
+        let stripAcross = layout.stripNominalAcross
+        let carrierAcross = layout.carrierNominalAcross
         let actualAlong = layout.gateAlong
         let actualAcross = layout.gateAcross
         holderAlongHalf = nominalAlong * 0.66
@@ -1040,16 +1080,16 @@ nonisolated struct FilmEdgeGeometry: Sendable {
         // margin of the same sheet, wide enough for a hand-set offset and the blade's penumbra.
         let extent: CGSize
         if distress.enlargerPrint {
-            carrierHalf = (nominalAlong / 2 / layout.printZoom, nominalAcross / 2 / layout.printZoom)
-            let margin = FilmEdgeLayout.easelMargin * max(nominalAlong, nominalAcross)
+            carrierHalf = (nominalAlong / 2 / layout.printZoom, carrierAcross / 2 / layout.printZoom)
+            let margin = FilmEdgeLayout.easelMargin * max(nominalAlong, carrierAcross)
             extent = CGSize(width: 2 * (carrierHalf.along + margin), height: 2 * (carrierHalf.across + margin))
         } else {
             // The scanner's crop window. A holder (negatives only) is open along the strip, where the
             // film continues past the frame gap, and masks across it, cutting through the holes on 35 mm.
-            extent = CGSize(width: nominalAlong / layout.scanZoom, height: nominalAcross / layout.scanZoom)
+            extent = CGSize(width: nominalAlong / layout.scanZoom, height: carrierAcross / layout.scanZoom)
             // Measured on P1485707 (318 px/mm): about 0.2 mm of each KS hole shows before the holder.
             let acrossReveal = format == .film35 ? 0.83 : 0.8
-            carrierHalf = distress.scanHolder ? (1e4, nominalAcross / 2 + acrossReveal) : (1e4, 1e4)
+            carrierHalf = distress.scanHolder ? (1e4, stripAcross / 2 + acrossReveal) : (1e4, 1e4)
         }
         let factor = Double(longEdge) / max(extent.width, extent.height)
         let landscapeSize = CGSize(width: max(1, (extent.width * factor).rounded()),
@@ -1068,7 +1108,7 @@ nonisolated struct FilmEdgeGeometry: Sendable {
             y: (portrait ? actualAlong : actualAcross) / 2 + (portrait ? supportMargin.along : supportMargin.across)
         )
         let leakHalfAlong = nominalAlong / 2 + (format == .film35 ? 1.0 : 2.0)
-        let leakHalfAcross = nominalAcross / 2 + (format == .film35 ? 1.35 : 2.0)
+        let leakHalfAcross = stripAcross / 2 + (format == .film35 ? 1.35 : 2.0)
         leakFrame = Self.leakFrame(distress, portrait: portrait, halfAlong: leakHalfAlong, halfAcross: leakHalfAcross)
         let stripNormal = portrait ? (leakFrame.normal.1, -leakFrame.normal.0) : leakFrame.normal
         let alongEntry = abs(stripNormal.0) > 0.5
@@ -1089,11 +1129,11 @@ nonisolated struct FilmEdgeGeometry: Sendable {
             burnFrontDepth = depth
         }
         let stripHalfAlong = nominalAlong / 2 + 2.0
-        let rebateOuter = format == .film35 ? nominalAcross / 2 + 2.6 : nominalAcross / 2 + 2.4
+        let rebateOuter = format == .film35 ? stripAcross / 2 + 2.6 : stripAcross / 2 + 2.4
         scratchCandidates = Self.scratches(
             distress, halfAlong: stripHalfAlong, halfAcross: rebateOuter, gateAcross: actualAcross / 2)
         let builtHairs = Self.curvedHairs(
-            distress, halfAlong: nominalAlong / 2 + 1.8, halfAcross: nominalAcross / 2 + 2.0)
+            distress, halfAlong: nominalAlong / 2 + 1.8, halfAcross: stripAcross / 2 + 2.0)
         activeHairs = builtHairs.hairs
         hairUnionBounds = builtHairs.union
     }
@@ -1948,8 +1988,10 @@ nonisolated struct FilmEdgeGeometry: Sendable {
     struct ScratchFields: Sendable { var removal = SIMD3<Double>.zero; var scatter = 0.0 }
     static func effectiveScratchAmount(_ scratches: Double) -> Double {
         let s = min(max(scratches, 0), 1)
-        let u = max(0, s - 0.15) / 0.85
-        return s - 0.30 * u * u
+        // Give the first ten slider points finer control while retaining the full-strength endpoint.
+        let raw = s <= 0.10 ? s * 0.5 : 0.05 + (s - 0.10) * (0.95 / 0.90)
+        let u = max(0, raw - 0.15) / 0.85
+        return raw - 0.30 * u * u
     }
     func scratchFields(x: Int, y: Int) -> ScratchFields {
         var result = ScratchFields()
@@ -2078,7 +2120,7 @@ nonisolated struct FilmEdgeGeometry: Sendable {
             SIMD4(Float(d.edgeFog), Float(d.fogDepth), Float(d.leak),
                   Float(d.leakShape == .burn ? burnFrontDepth : d.leakSize)),
             SIMD4(Float(leak.point.0), Float(leak.point.1), Float(leak.normal.0), Float(leak.normal.1)),
-            SIMD4(Float(leak.offset), Float(leak.weight), Float(d.dust), Float(d.scratches)),
+            SIMD4(Float(leak.offset), Float(leak.weight), Float(d.dust), Float(Self.effectiveScratchAmount(d.scratches))),
             SIMD4(Float(light.x), Float(light.y), Float(light.z), Float(d.carrierWave)),
             SIMD4(Float(perforation.rawValue), Float(perforation.pitch), Float(perforation.halfAlong), Float(perforation.halfAcross)),
             SIMD4(Float(d.carrierCorner), Float(Perforation.ks1870.pitch), Float(Perforation.ks1870.halfAlong), Float(Perforation.ks1870.halfAcross)),
@@ -2155,12 +2197,17 @@ extension EditRecipe {
         guard let layout = renderedFilmEdgeLayout else { return .picture }
         return layout.distress.enlargerPrint ? .enlarger(frame: layout.easelFrame(canvas: size)) : .scan
     }
-    /// Normalize old adaptive v5 recipes as well as live crop edits. Never mutate Develop.
+    /// Normalize old adaptive v5 recipes, portable Frame ratios, and live crop edits. Never mutate Develop.
     nonisolated mutating func constrainFilmEdgeCrop(imageSize: CGSize) {
-        guard let filmEdgeLayout else { return }
         let upright = geometry.quarterTurns % 2 == 0 ? imageSize
             : CGSize(width: imageSize.height, height: imageSize.width)
-        crop = filmEdgeLayout.constrainedCrop(crop, imageSize: upright)
+        if let filmEdgeLayout {
+            crop = filmEdgeLayout.constrainedCrop(crop, imageSize: upright)
+        } else if crop.hasPortableFrame, crop.normalizedRect == CropSelection.fullImage,
+            upright.width > 0, upright.height > 0
+        {
+            crop.setAspect(crop.aspect, imageAspect: upright.width / upright.height)
+        }
     }
     /// Pixel rectangle of the photograph inside a rendered presentation sheet (`canvasSize`),
     /// excluding Clean Print paper borders, easel blades, and Film Edge rebates/sprockets/holders.

@@ -59,5 +59,10 @@
 	<!-- A formula opened from another app is copied in, then read and removed. -->
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<!-- Bundled open-source Inter variable font (SIL OFL 1.1) for Formula Card typography. -->
+	<key>UIAppFonts</key>
+	<array>
+		<string>Inter-VF.ttf</string>
+	</array>
 </dict>
 </plist>

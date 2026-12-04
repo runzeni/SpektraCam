@@ -25,6 +25,7 @@ import Foundation
             let rows: [Row] =
                 switch part {
                 case .look: Self.look(recipe, formula: formula, luts: luts, partVersion: lookVersion)
+                case .frame: Self.frame(recipe)
                 case .exposure: Self.exposure(recipe, partVersion: exposureVersion)
                 case .darkroom: Self.darkroom(recipe)
                 }
@@ -246,6 +247,16 @@ import Foundation
         return rows
     }
 
+    private static func frame(_ recipe: EditRecipe) -> [Row] {
+        guard recipe.crop.hasPortableFrame else { return [] }
+        return [
+            Row(
+                id: "aspect",
+                label: String(localized: "part.frame", defaultValue: "Frame"),
+                value: recipe.crop.aspect.title)
+        ]
+    }
+
     private static func exposure(_ recipe: EditRecipe, partVersion: Int) -> [Row] {
         var rows: [Row] = []
         if recipe.tone.exposureEV != 0 {
@@ -324,10 +335,22 @@ import Foundation
                     value: value))
         }
         if let dateBack = recipe.activeDateBack {
+            let contentLabel: String
+            if dateBack.isEffectiveDual {
+                let dateMode = dateBack.content.isDateFormat ? dateBack.content : .kanjiYYMMDD
+                let capPart = dateBack.randomPhrase
+                    ? String(localized: "darkroom.date.random_caption", defaultValue: "Random")
+                    : dateBack.autoboyPhrase.stampText
+                contentLabel = dateMode.title + " + " + capPart
+            } else if dateBack.usesCaption && dateBack.randomPhrase {
+                contentLabel = String(localized: "darkroom.date.random_caption", defaultValue: "Random")
+            } else {
+                contentLabel = dateBack.content.title
+            }
             rows.append(
                 Row(
                     id: "date", label: String(localized: "darkroom.date", defaultValue: "Date"),
-                    value: dateBack.resolvedStyle.title + " · " + dateBack.content.title))
+                    value: dateBack.resolvedStyle.title + " · " + contentLabel))
         }
         return rows
     }

@@ -107,31 +107,28 @@ import UniformTypeIdentifiers
                         data: data, fallback: photo.preview, recipe: meteredRecipe, maximum: 1080)
                     let meanMetered = meteredFirst.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(meteredFirst.pixels.count)
                     let meanAsShot = asShotPrepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(asShotPrepared.pixels.count)
-                    if raw.localToneMapAmount > 0.01 {
-                        if raw.baselineExposure >= 0 {
-                            precondition(
-                                meanAsShot > meanMetered * 1.05,
-                                "GainTableMap As-Shot should preserve calibrated brightness over metered: \(meanAsShot) vs \(meanMetered)")
-                        } else {
-                            precondition(
-                                abs(meanAsShot - meanMetered) > 0.01,
-                                "GainTableMap As-Shot should preserve negative baseline attenuation: \(meanAsShot) vs \(meanMetered)")
-                        }
-                        var asShotPlus1 = asShotRecipe
-                        asShotPlus1.source.exposureEV = 1
-                        let plus1Prepared = try SourceImageRenderer.prepare(
-                            data: data, fallback: photo.preview, recipe: asShotPlus1, maximum: 1080)
-                        let meanPlus1 = plus1Prepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(plus1Prepared.pixels.count)
-                        let evRatio = meanPlus1 / max(meanAsShot, 1e-9)
+                    let calibrated = PhotoSource.asShotRAWCalibration(
+                        data, baselineExposure: raw.baselineExposure, localToneMapAmount: raw.localToneMapAmount)
+                    let ratio = meanAsShot / max(meanMetered, 1e-9)
+                    if calibrated.localToneMapAmount > 0.01 {
                         precondition(
-                            evRatio > 1.75 && evRatio < 2.25,
-                            "As-Shot +1 EV linearity mismatch on GainTableMap RAW: \(evRatio)")
+                            abs(meanAsShot - meanMetered) > 0.005,
+                            "Calibrated LTM As-Shot should apply baseline/LTM calibration: \(meanAsShot) vs \(meanMetered)")
                     } else {
-                        let expectedRatio = pow(2.0, Double(raw.baselineExposure))
+                        let expectedRatio = pow(2.0, Double(calibrated.baselineExposure))
                         precondition(
-                            abs((meanAsShot / max(meanMetered, 1e-9)) - expectedRatio) < 0.05,
-                            "As-shot baseline EV ratio mismatch: \(meanAsShot / max(meanMetered, 1e-9)) vs \(expectedRatio)")
+                            abs(ratio - expectedRatio) < 0.05 * max(1.0, expectedRatio),
+                            "As-shot calibrated baseline EV ratio mismatch: \(ratio) vs \(expectedRatio)")
                     }
+                    var asShotPlus1 = asShotRecipe
+                    asShotPlus1.source.exposureEV = 1
+                    let plus1Prepared = try SourceImageRenderer.prepare(
+                        data: data, fallback: photo.preview, recipe: asShotPlus1, maximum: 1080)
+                    let meanPlus1 = plus1Prepared.pixels.reduce(0.0) { $0 + Double($1.y) } / Double(plus1Prepared.pixels.count)
+                    let evRatio = meanPlus1 / max(meanAsShot, 1e-9)
+                    precondition(
+                        evRatio > 1.75 && evRatio < 2.25,
+                        "As-Shot +1 EV linearity mismatch: \(evRatio)")
                     precondition(
                         meteredAgain.pixels == meteredFirst.pixels,
                         "Toggling As Shot on cached RAW decoder mutated subsequent metered output")
@@ -143,6 +140,92 @@ import UniformTypeIdentifiers
                 URL(fileURLWithPath: path).lastPathComponent, type, "RAW",
                 photo.rawTemperature as Any,
                 "oriented", initial.width, initial.height, "EV brightness ratio", mean1 / mean0)
+        }
+        // Check matched 48 MP ProRAW (9A4EE689) vs 12 MP Bayer RAW (C5DE4FB3) scene luminance parity if both passed.
+        let byName = Dictionary(
+            CommandLine.arguments.dropFirst().map { (URL(fileURLWithPath: $0).lastPathComponent, $0) },
+            uniquingKeysWith: { first, _ in first })
+        func luminanceQuantiles(_ input: SourceImageRenderer.Input) -> (median: Double, p99: Double) {
+            let ys = input.pixels.map { 0.2126 * Double($0.x) + 0.7152 * Double($0.y) + 0.0722 * Double($0.z) }.sorted()
+            return (ys[ys.count / 2], ys[Int(Double(ys.count - 1) * 0.99)])
+        }
+        func embeddedPreviewMedian(_ data: Data) -> Double? {
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                      kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 512,
+                  ] as CFDictionary)
+            else { return nil }
+            var r = EditRecipe(); r.flags["camera.auto_exposure"] = false
+            guard let prep = try? SourceImageRenderer.prepare(
+                data: nil, fallback: thumb, recipe: r, maximum: 512, renderedSource: CIImage(cgImage: thumb))
+            else { return nil }
+            return luminanceQuantiles(prep).median
+        }
+        if let pro48Key = byName.keys.first(where: { $0.hasPrefix("9A4EE689") }),
+           let bayerKey = byName.keys.first(where: { $0.hasPrefix("C5DE4FB3") }),
+           let pro48Data = try? Data(contentsOf: URL(fileURLWithPath: byName[pro48Key]!)),
+           let bayerData = try? Data(contentsOf: URL(fileURLWithPath: byName[bayerKey]!)),
+           let pro48Photo = ImportedPhoto.decode(pro48Data),
+           let bayerPhoto = ImportedPhoto.decode(bayerData)
+        {
+            var r48 = EditRecipe(); r48.temperature = pro48Photo.rawTemperature; r48.flags["camera.auto_exposure"] = false
+            var r12 = EditRecipe(); r12.temperature = bayerPhoto.rawTemperature; r12.flags["camera.auto_exposure"] = false
+            let p48 = try SourceImageRenderer.prepare(data: pro48Data, fallback: pro48Photo.preview, recipe: r48, maximum: 512)
+            let p12 = try SourceImageRenderer.prepare(data: bayerData, fallback: bayerPhoto.preview, recipe: r12, maximum: 512)
+            let med48 = luminanceQuantiles(p48).median
+            let med12 = luminanceQuantiles(p12).median
+            let diffEV = abs(log2(max(med48, 1e-6) / max(med12, 1e-6)))
+            precondition(diffEV < 0.08, "ProRAW vs Bayer matched-scene As-Shot diverged by \(diffEV) EV (\(med48) vs \(med12))")
+            print("Matched ProRAW vs Bayer As-Shot medianY:", med48, "vs", med12, "ΔEV:", diffEV)
+        }
+        if let highContrastKey = byName.keys.first(where: { $0.hasPrefix("BC715DAC") }),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: byName[highContrastKey]!)),
+           let photo = ImportedPhoto.decode(data),
+           let raw = CIRAWFilter(imageData: data, identifierHint: nil),
+           let thumbMed = embeddedPreviewMedian(data)
+        {
+            let cal = PhotoSource.asShotRAWCalibration(
+                data, baselineExposure: raw.baselineExposure, localToneMapAmount: raw.localToneMapAmount)
+            precondition(cal.localToneMapAmount > 0.99, "BC715DAC ProRAW must keep localToneMapAmount active")
+            var r = EditRecipe(); r.temperature = photo.rawTemperature; r.flags["camera.auto_exposure"] = false
+            let p = try SourceImageRenderer.prepare(data: data, fallback: photo.preview, recipe: r, maximum: 512)
+            let q = luminanceQuantiles(p)
+            let diffEV = abs(log2(max(q.median, 1e-6) / max(thumbMed, 1e-6)))
+            precondition(diffEV < 0.15, "BC715DAC As-Shot median diverged from embedded preview by \(diffEV) EV (\(q.median) vs \(thumbMed))")
+            precondition(q.p99 < 1.0, "BC715DAC As-Shot highlights blew out: p99=\(q.p99)")
+            print("BC715DAC ProRAW As-Shot medianY:", q.median, "vs thumb:", thumbMed, "p99:", q.p99)
+        }
+        if let negBaselineKey = byName.keys.first(where: { $0.hasPrefix("F00EBB3F") }),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: byName[negBaselineKey]!)),
+           let photo = ImportedPhoto.decode(data),
+           let raw = CIRAWFilter(imageData: data, identifierHint: nil),
+           let thumbMed = embeddedPreviewMedian(data)
+        {
+            let cal = PhotoSource.asShotRAWCalibration(
+                data, baselineExposure: raw.baselineExposure, localToneMapAmount: raw.localToneMapAmount)
+            precondition(cal.localToneMapAmount > 0.99, "F00EBB3F ProRAW must keep localToneMapAmount active")
+            var r = EditRecipe(); r.temperature = photo.rawTemperature; r.flags["camera.auto_exposure"] = false
+            let p = try SourceImageRenderer.prepare(data: data, fallback: photo.preview, recipe: r, maximum: 512)
+            let q = luminanceQuantiles(p)
+            let diffEV = abs(log2(max(q.median, 1e-6) / max(thumbMed, 1e-6)))
+            precondition(diffEV < 0.45, "F00EBB3F As-Shot median underexposed vs embedded preview by \(diffEV) EV (\(q.median) vs \(thumbMed))")
+            print("F00EBB3F ProRAW As-Shot medianY:", q.median, "vs thumb:", thumbMed, "ΔEV:", diffEV)
+        }
+        if let nightKey = byName.keys.first(where: { $0.hasPrefix("E5487BE3") }),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: byName[nightKey]!)),
+           let photo = ImportedPhoto.decode(data),
+           let raw = CIRAWFilter(imageData: data, identifierHint: nil)
+        {
+            let cal = PhotoSource.asShotRAWCalibration(
+                data, baselineExposure: raw.baselineExposure, localToneMapAmount: raw.localToneMapAmount)
+            precondition(cal.localToneMapAmount > 0.99, "E5487BE3 night ProRAW must keep localToneMapAmount active")
+            var r = EditRecipe(); r.temperature = photo.rawTemperature; r.flags["camera.auto_exposure"] = false
+            let p = try SourceImageRenderer.prepare(data: data, fallback: photo.preview, recipe: r, maximum: 512)
+            let q = luminanceQuantiles(p)
+            precondition(q.p99 < 0.8, "E5487BE3 night As-Shot highlights blew out: p99=\(q.p99)")
+            print("E5487BE3 night ProRAW As-Shot medianY:", q.median, "p99:", q.p99)
         }
         print(
             "PASS: provided files decode with upright pixels and source exposure; genuine RAW Kelvin affects decoded data"

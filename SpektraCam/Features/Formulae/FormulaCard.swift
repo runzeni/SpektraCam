@@ -1,4 +1,51 @@
+import CoreText
 import SwiftUI
+
+/// Bundled open-source Inter variable font (SIL OFL 1.1) with optical sizing and OpenType
+/// tabular numerals (`tnum`), falling back natively to PingFang SC for CJK glyphs on iOS.
+enum FormulaCardFont {
+    private static let registered: Bool = {
+        if let url = Bundle.main.url(forResource: "Inter-VF", withExtension: "ttf") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        return true
+    }()
+
+    static var isInterAvailable: Bool {
+        _ = registered
+        let desc = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: "Inter"] as CFDictionary)
+        let font = CTFontCreateWithFontDescriptor(desc, 14, nil)
+        return (CTFontCopyFamilyName(font) as String) == "Inter"
+    }
+
+    static func inter(size: CGFloat, weight: CGFloat, opsz: CGFloat = 14, tabular: Bool = false) -> Font {
+        _ = registered
+        let variations: [NSNumber: NSNumber] = [
+            NSNumber(value: 0x77676874 as UInt32): NSNumber(value: Double(weight)),  // 'wght'
+            NSNumber(value: 0x6F70737A as UInt32): NSNumber(value: Double(opsz)),    // 'opsz'
+        ]
+        var attrs: [CFString: Any] = [
+            kCTFontFamilyNameAttribute: "Inter",
+            kCTFontVariationAttribute: variations,
+        ]
+        if tabular {
+            attrs[kCTFontFeatureSettingsAttribute] = [
+                [
+                    kCTFontOpenTypeFeatureTag: "tnum",
+                    kCTFontOpenTypeFeatureValue: 1,
+                ]
+            ]
+        }
+        let descriptor = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
+        let ctFont = CTFontCreateWithFontDescriptor(descriptor, size, nil)
+        if (CTFontCopyFamilyName(ctFont) as String) == "Inter" {
+            return Font(ctFont)
+        }
+        let fallbackWeight: Font.Weight = weight >= 600 ? .semibold : (weight >= 500 ? .medium : .regular)
+        let fallback = Font.system(size: size, weight: fallbackWeight)
+        return tabular ? fallback.monospacedDigit() : fallback
+    }
+}
 
 /// The formula as a card: its name, the process in plain words and a code that carries the
 /// whole formula. It is an ordinary picture, so it survives every app that strips metadata,
@@ -9,8 +56,10 @@ import SwiftUI
 struct FormulaCard: View {
     static let size = CGSize(width: 360, height: 450)
     static let exportScale: CGFloat = 3
-    /// Room for the code: four pixels a module up to `FormulaCode.coarseSide`.
-    static let codeSide: CGFloat = 152
+    static let margin: CGFloat = 20
+    static let photoHeight: CGFloat = 164
+    /// Room for the unboxed code: 4 px/module up to `FormulaCode.coarseSide` (93), 3 px/module up to `maxSide` (125).
+    static let codeSide: CGFloat = 126
 
     let name: String
     let note: String
@@ -18,9 +67,11 @@ struct FormulaCard: View {
     let code: FormulaCode?
     var photo: UIImage? = nil
 
-    private static let paper = Color(red: 0.957, green: 0.945, blue: 0.918)
-    private static let ink = Color(red: 0.10, green: 0.10, blue: 0.11)
-    private var faint: Color { Self.ink.opacity(0.55) }
+    static let paper = Color(red: 247 / 255.0, green: 246 / 255.0, blue: 241 / 255.0)
+    static let ink = Color(red: 20 / 255.0, green: 20 / 255.0, blue: 19 / 255.0)
+    static let mutedInk = Color(red: 112 / 255.0, green: 109 / 255.0, blue: 102 / 255.0)
+    private static var primaryRule: Color { ink.opacity(0.88) }
+    private static var rowHairline: Color { ink.opacity(0.11) }
 
     private enum Line: Identifiable {
         case title(String)
@@ -36,7 +87,7 @@ struct FormulaCard: View {
     }
     /// The process as lines that fit; what does not fit is counted, and is in the code.
     private var lines: [Line] {
-        let budget = photo == nil ? 21 : 10
+        let budget = photo == nil ? 17 : (note.isEmpty ? 9 : 8)
         var all: [Line] = []
         for stage in process.stages {
             all.append(.title(stage.title))
@@ -50,68 +101,113 @@ struct FormulaCard: View {
     }
 
     var body: some View {
+        let liveWidth = Self.size.width - 2 * Self.margin
+        let shownLines = lines
         VStack(alignment: .leading, spacing: 0) {
             if let photo {
                 Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: Self.size.width - 32, height: 168).clipped().padding(.bottom, 12)
+                    .frame(width: liveWidth, height: Self.photoHeight).clipped().padding(.bottom, 10)
             }
-            Text(String(localized: "formula.card.kicker", defaultValue: "FORMULA"))
-                .font(.system(size: 8.5, weight: .semibold)).kerning(1.6).foregroundStyle(faint)
-            Text(name).font(.system(size: 21, weight: .semibold)).lineLimit(photo == nil ? 2 : 1)
-                .minimumScaleFactor(0.6).padding(.top, 3)
+            Text(String(localized: "formula.card.kicker", defaultValue: "Formula"))
+                .font(FormulaCardFont.inter(size: 8.5, weight: 500, opsz: 14))
+                .foregroundStyle(Self.mutedInk)
+            Text(name)
+                .font(FormulaCardFont.inter(size: 21, weight: 600, opsz: 28))
+                .tracking(-0.4)
+                .foregroundStyle(Self.ink)
+                .lineLimit(photo == nil ? 2 : 1)
+                .minimumScaleFactor(0.6)
+                .padding(.top, 2)
             if !note.isEmpty {
-                Text(note).font(.system(size: 10)).foregroundStyle(faint).lineLimit(photo == nil ? 2 : 1)
+                Text(note)
+                    .font(FormulaCardFont.inter(size: 9.8, weight: 400, opsz: 14))
+                    .foregroundStyle(Self.mutedInk)
+                    .lineSpacing(1.5)
+                    .lineLimit(2)
                     .padding(.top, 3)
             }
-            Rectangle().fill(Self.ink).frame(height: 1).padding(.top, 9).padding(.bottom, 5)
-            HStack(alignment: .bottom, spacing: 14) {
+            Rectangle()
+                .fill(Self.primaryRule)
+                .frame(height: 2.0 / Self.exportScale)
+                .padding(.top, photo == nil ? 9 : 8)
+                .padding(.bottom, 4)
+            HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines) { line in
+                    ForEach(Array(shownLines.enumerated()), id: \.element.id) { index, line in
                         switch line {
                         case .title(let title):
-                            Text(title.uppercased(with: .current))
-                                .font(.system(size: 7.5, weight: .semibold)).kerning(1.2)
-                                .foregroundStyle(faint).padding(.top, 6).padding(.bottom, 2)
+                            Text(title)
+                                .font(FormulaCardFont.inter(size: 8.5, weight: 600, opsz: 14))
+                                .foregroundStyle(Self.ink)
+                                .padding(.top, index == 0 ? 2 : 6)
+                                .padding(.bottom, 2)
                         case .row(_, let row):
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(row.label).foregroundStyle(faint).layoutPriority(1)
-                                Spacer(minLength: 4)
-                                Text(row.value).fontWeight(.medium).monospacedDigit()
-                                    .multilineTextAlignment(.trailing)
+                            VStack(spacing: 0) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(row.label)
+                                        .font(FormulaCardFont.inter(size: 10.3, weight: 400, opsz: 14))
+                                        .foregroundStyle(Self.mutedInk)
+                                        .layoutPriority(1)
+                                    Spacer(minLength: 4)
+                                    Text(row.value)
+                                        .font(FormulaCardFont.inter(size: 10.3, weight: 500, opsz: 14, tabular: true))
+                                        .foregroundStyle(Self.ink)
+                                        .multilineTextAlignment(.trailing)
+                                }
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(height: 16)
+                                Rectangle()
+                                    .fill(Self.rowHairline)
+                                    .frame(height: 1.0 / Self.exportScale)
                             }
-                            .font(.system(size: 10.5)).lineLimit(1).minimumScaleFactor(0.75)
-                            .frame(height: 15)
                         case .more(let count):
                             Text(
                                 String(
                                     localized: "formula.card.more",
                                     defaultValue: "+ \(count) more, all in the code")
                             )
-                            .font(.system(size: 9)).foregroundStyle(faint).frame(height: 15)
+                            .font(FormulaCardFont.inter(size: 8.5, weight: 400, opsz: 14))
+                            .foregroundStyle(Self.mutedInk)
+                            .padding(.top, 3)
+                            .frame(height: 14)
                         }
                     }
-                    Spacer(minLength: 0)
-                    Text(verbatim: "SpektraCam")
-                        .font(.system(size: 8.5, weight: .semibold)).kerning(0.4).foregroundStyle(faint)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                VStack(spacing: 4) {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
                     if let code {
-                        FormulaCodeView(code: code, pixelScale: Self.exportScale).foregroundStyle(Self.ink)
+                        FormulaCodeView(code: code, pixelScale: Self.exportScale)
+                            .foregroundStyle(Self.ink)
                             .frame(width: Self.codeSide, height: Self.codeSide)
-                        Text(String(localized: "formula.card.scan", defaultValue: "Scan to get this formula"))
-                    } else {
-                        Text(
-                            String(
-                                localized: "formula.card.no_code",
-                                defaultValue: "Too detailed for a code. Ask for the formula file."))
+                            .padding(.bottom, 9.2)
                     }
                 }
-                .font(.system(size: 7.5)).foregroundStyle(faint).multilineTextAlignment(.center)
+                .frame(width: Self.codeSide)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .frame(maxHeight: .infinity)
+            HStack(alignment: .lastTextBaseline, spacing: 16) {
+                Text(verbatim: "SpektraCam")
+                    .font(FormulaCardFont.inter(size: 8.4, weight: 500, opsz: 14))
+                    .foregroundStyle(Self.mutedInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(
+                    code != nil
+                        ? String(localized: "formula.card.scan", defaultValue: "Scan to get this formula")
+                        : String(
+                            localized: "formula.card.no_code",
+                            defaultValue: "Too detailed for a code. Ask for the formula file.")
+                )
+                .font(FormulaCardFont.inter(size: 8.0, weight: 400, opsz: 14))
+                .foregroundStyle(Self.mutedInk)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(width: Self.codeSide)
             }
         }
-        .padding(16)
+        .padding(Self.margin)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .foregroundStyle(Self.ink)
         .background(Self.paper)
@@ -249,7 +345,8 @@ struct FormulaCardSheet: View {
         file = nil
         if code == nil {
             code = .some(
-                (try? FormulaLink.url(for: Data(contentsOf: library.formulae.fileURL(formula.id))))
+                (try? library.formulae.linkSourceData(for: formula))
+                    .flatMap { try? FormulaLink.url(for: $0) }
                     .flatMap { FormulaCode($0.absoluteString) })
         }
         var picture: UIImage?

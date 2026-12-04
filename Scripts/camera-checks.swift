@@ -211,42 +211,238 @@ import UniformTypeIdentifiers
             encodedHeaderDimensions: (4032, 3024))
         precondition(heic12.width == 4032 && heic12.height == 3024, "HEIC ignored encoded header dimensions: \(heic12)")
 
-        // 8. Camera EV bias persistence & hardware clamping across lens switches.
+        // 8. Camera EV bias persistence & hardware clamping across lens switches,
+        //    plus capture quality prioritization policy (full .quality for ProRAW/HEIC/JPEG, .speed for Bayer RAW).
         precondition(abs(CameraService.clampedExposureBias(1.3, min: -2, max: 2) - 1.3) < 1e-5)
         precondition(abs(CameraService.clampedExposureBias(3.5, min: -2, max: 2) - 2.0) < 1e-5)
         precondition(abs(CameraService.clampedExposureBias(-2.5, min: -1.5, max: 2) - (-1.5)) < 1e-5)
+        precondition(
+            CameraService.desiredQualityPrioritization(for: .proRAW) == .quality
+                && CameraService.desiredQualityPrioritization(for: .heic) == .quality
+                && CameraService.desiredQualityPrioritization(for: .jpeg) == .quality
+                && CameraService.desiredQualityPrioritization(for: .bayerRAW) == .speed,
+            "ProRAW/HEIC/JPEG must request .quality prioritization for full night/low-light fusion")
 
-        // 9. Camera EZ Mode recipe construction (As-Shot camera, Darkroom strip toggle, brightline gate aspect).
-        if let autoboy = BuiltInFormulae.all.first(where: { $0.name.contains("Autoboy") }),
-           let portra = BuiltInFormulae.all.first(where: { $0.name == "Portra Everyday" }) {
-            let noDarkroom = CameraEZSettings.ezRecipe(
-                from: autoboy, applyDarkroom: false, imageSize: CGSize(width: 4032, height: 3024))
+        // 8b. EZ Apply Darkroom one-time migration upgrades stale false values to true while preserving future toggles.
+        let suiteName = "SpektraCam.CameraChecks.\(UUID().uuidString)"
+        if let isolated = UserDefaults(suiteName: suiteName) {
+            defer { isolated.removePersistentDomain(forName: suiteName) }
+            isolated.set(false, forKey: CameraEZSettings.applyDarkroomKey)
+            CameraEZSettings.registerDefaults(in: isolated)
             precondition(
-                noDarkroom.flags["camera.auto_exposure"] == false,
-                "EZ recipe must force As-Shot camera (auto_exposure = false)")
+                isolated.object(forKey: CameraEZSettings.applyDarkroomKey) as? Bool ?? true,
+                "First-run v2 migration must reset stale false ezApplyDarkroom to default true")
             precondition(
-                noDarkroom.dateBack == nil && noDarkroom.filmEdgeLayout == nil,
-                "applyDarkroom: false must strip Darkroom crop and date back")
-            let withDarkroom = CameraEZSettings.ezRecipe(
-                from: autoboy, applyDarkroom: true, imageSize: CGSize(width: 4032, height: 3024))
+                isolated.bool(forKey: CameraEZSettings.applyDarkroomMigratedKey),
+                "Migration sentinel was not persisted")
+            isolated.set(false, forKey: CameraEZSettings.applyDarkroomKey)
+            var didChangeCount = 0
+            let token = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification, object: isolated, queue: nil
+            ) { _ in
+                didChangeCount += 1
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            CameraEZSettings.registerDefaults(in: isolated)
             precondition(
-                withDarkroom.flags["camera.auto_exposure"] == false
-                    && withDarkroom.dateBack?.enabled == true
-                    && withDarkroom.filmEdgeLayout != nil,
-                "applyDarkroom: true must retain Darkroom gate and date back")
+                didChangeCount == 0,
+                "Repeated registerDefaults(in:) must not post UserDefaults.didChangeNotification (got \(didChangeCount))")
             precondition(
-                abs((CameraEZSettings.brightlineAspect(for: autoboy, applyDarkroom: true) ?? 0) - 1.5) < 1e-5,
-                "Expected 3:2 (1.5) brightline gate aspect for Autoboy")
-            precondition(
-                CameraEZSettings.brightlineAspect(for: autoboy, applyDarkroom: false) == nil,
-                "Brightline gate aspect should be nil when applyDarkroom is false")
-            precondition(
-                CameraEZSettings.brightlineAspect(for: portra, applyDarkroom: true) == nil,
-                "Brightline gate aspect should be nil when formula has no film gate")
-        } else {
-            preconditionFailure("Expected Autoboy and Portra Everyday in BuiltInFormulae.all")
+                isolated.object(forKey: CameraEZSettings.applyDarkroomKey) as? Bool == false,
+                "Subsequent user toggle to false must be preserved after migration")
         }
 
-        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, exposure bias clamping, Camera EZ Mode, and CameraModel lifecycle reconciliation")
+        // 9. Camera EZ Mode recipe construction (As-Shot camera, independent Apply Frame & Apply Darkroom toggles, brightlines).
+        var autoboyRecipe = EditRecipe()
+        autoboyRecipe.look.enabled = true
+        autoboyRecipe.filmID = "kodak_ultramax_400"
+        autoboyRecipe.printID = "kodak_portra_endura"
+        var autoboyEdge = FilmEdgeLayout.newDefault()
+        autoboyEdge.setFrameChoice(.film35Full)
+        autoboyRecipe.filmEdgeLayout = autoboyEdge
+        autoboyRecipe.crop.setAspect(.threeTwo, imageAspect: 4.0 / 3.0)
+        var autoboyDB = DateBackConfig()
+        autoboyDB.enabled = true
+        autoboyDB.content = .yyMMDD
+        autoboyRecipe.dateBack = autoboyDB
+        let autoboy = try Formula(
+            name: "Autoboy '98 QD", parts: [.look, .frame, .darkroom], from: autoboyRecipe, luts: [])
+
+        var xpanRecipe = EditRecipe()
+        xpanRecipe.look.enabled = true
+        xpanRecipe.filmID = "kodak_vision3_250d"
+        xpanRecipe.crop.setAspect(.panorama135, imageAspect: 4.0 / 3.0)
+        let xpanBorderless = try Formula(
+            name: "XPan Borderless", parts: [.look, .frame], from: xpanRecipe, luts: [])
+
+        var portraRecipe = EditRecipe()
+        portraRecipe.look.enabled = true
+        portraRecipe.filmID = "kodak_portra_400"
+        let portra = try Formula(name: "Portra Everyday", parts: [.look], from: portraRecipe, luts: [])
+
+        // applyFrame: true, applyDarkroom: false -> strips Darkroom edge/date, KEEPS centered 3:2 Frame crop & brightlines!
+        let frameOnlyEZ = CameraEZSettings.ezRecipe(
+            from: autoboy, applyFrame: true, applyDarkroom: false, rawTarget: false,
+            imageSize: CGSize(width: 4032, height: 3024))
+        precondition(
+            frameOnlyEZ.flags["camera.auto_exposure"] == false,
+            "EZ recipe must force As-Shot camera (auto_exposure = false)")
+        precondition(
+            frameOnlyEZ.dateBack == nil && frameOnlyEZ.filmEdgeLayout == nil,
+            "applyDarkroom: false must strip Darkroom edge and date back")
+        precondition(
+            frameOnlyEZ.crop.aspect == .threeTwo
+                && abs(frameOnlyEZ.crop.normalizedRect.midX - 0.5) < 1e-4
+                && abs(frameOnlyEZ.crop.normalizedRect.midY - 0.5) < 1e-4
+                && frameOnlyEZ.crop.normalizedRect.height < 0.99,
+            "applyFrame: true must retain centered 3:2 crop even when applyDarkroom is false")
+        precondition(
+            abs((CameraEZSettings.brightlineAspect(for: autoboy, applyFrame: true, applyDarkroom: false) ?? 0) - 1.5) < 1e-5,
+            "Expected 3:2 brightline when applyFrame is true and applyDarkroom is false")
+
+        // applyFrame: false, applyDarkroom: false -> uncropped 4:3, no Darkroom, no brightlines.
+        let lookOnlyEZ = CameraEZSettings.ezRecipe(
+            from: autoboy, applyFrame: false, applyDarkroom: false,
+            imageSize: CGSize(width: 4032, height: 3024))
+        precondition(
+            lookOnlyEZ.crop == CropSelection() && lookOnlyEZ.filmEdgeLayout == nil && lookOnlyEZ.dateBack == nil,
+            "applyFrame: false + applyDarkroom: false must leave crop and darkroom untouched")
+        precondition(
+            CameraEZSettings.brightlineAspect(for: autoboy, applyFrame: false, applyDarkroom: false) == nil,
+            "Brightline must be nil when both applyFrame and applyDarkroom are false")
+
+        // Borderless XPan Frame formula works with applyDarkroom: false!
+        let xpanEZ = CameraEZSettings.ezRecipe(
+            from: xpanBorderless, applyFrame: true, applyDarkroom: false,
+            imageSize: CGSize(width: 4032, height: 3024))
+        precondition(
+            xpanEZ.crop.aspect == .panorama135 && abs(xpanEZ.crop.normalizedRect.midY - 0.5) < 1e-4,
+            "Borderless XPan formula did not apply centered 36:13 crop")
+        precondition(
+            abs((CameraEZSettings.brightlineAspect(for: xpanBorderless, applyFrame: true, applyDarkroom: false) ?? 0) - (36.0 / 13.0)) < 1e-5,
+            "Borderless XPan formula did not produce 36:13 brightlines")
+        precondition(
+            CameraEZSettings.brightlineAspect(for: xpanBorderless, applyFrame: false, applyDarkroom: true) == nil,
+            "Disabling applyFrame must hide borderless XPan brightlines")
+
+        // applyFrame: true, applyDarkroom: true -> retains Darkroom gate & date back.
+        let withDarkroom = CameraEZSettings.ezRecipe(
+            from: autoboy, applyFrame: true, applyDarkroom: true,
+            imageSize: CGSize(width: 4032, height: 3024))
+        precondition(
+            withDarkroom.flags["camera.auto_exposure"] == false
+                && withDarkroom.dateBack?.enabled == true
+                && withDarkroom.filmEdgeLayout != nil,
+            "applyDarkroom: true must retain Darkroom gate and date back")
+        precondition(
+            abs((CameraEZSettings.brightlineAspect(for: autoboy, applyFrame: true, applyDarkroom: true) ?? 0) - 1.5) < 1e-5,
+            "Expected 3:2 (1.5) brightline gate aspect for Autoboy")
+        precondition(
+            CameraEZSettings.brightlineAspect(for: portra, applyFrame: true, applyDarkroom: true) == nil,
+            "Brightline gate aspect should be nil when formula has no frame or film gate")
+        var panoEdge = FilmEdgeLayout.newDefault()
+        panoEdge.setFrameChoice(.film35Panorama)
+        var panoFormula = autoboy
+        panoFormula.recipe.filmEdgeLayout = panoEdge
+        precondition(
+            abs((CameraEZSettings.brightlineAspect(for: panoFormula, applyFrame: true, applyDarkroom: true) ?? 0) - (36.0 / 13.0)) < 1e-5,
+            "Expected 36:13 brightline gate aspect for 135 Panorama")
+
+        // 10. Capture format & high-resolution persistence across fresh CameraModel instances and EZ toggle.
+        let savedFormat = UserDefaults.standard.object(forKey: CameraModel.preferredFormatKey)
+        let savedHighRes = UserDefaults.standard.object(forKey: CameraModel.preferredHighResolutionKey)
+        let savedEZ = UserDefaults.standard.object(forKey: CameraEZSettings.enabledKey)
+        defer {
+            if let savedFormat { UserDefaults.standard.set(savedFormat, forKey: CameraModel.preferredFormatKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraModel.preferredFormatKey) }
+            if let savedHighRes { UserDefaults.standard.set(savedHighRes, forKey: CameraModel.preferredHighResolutionKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraModel.preferredHighResolutionKey) }
+            if let savedEZ { UserDefaults.standard.set(savedEZ, forKey: CameraEZSettings.enabledKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraEZSettings.enabledKey) }
+        }
+        UserDefaults.standard.removeObject(forKey: CameraModel.preferredFormatKey)
+        UserDefaults.standard.removeObject(forKey: CameraModel.preferredHighResolutionKey)
+        UserDefaults.standard.set(false, forKey: CameraEZSettings.enabledKey)
+        let persistModel = CameraModel(library: library)
+        persistModel.format = .heic
+        await persistModel.setHighResolution(true)
+        precondition(UserDefaults.standard.string(forKey: CameraModel.preferredFormatKey) == CameraFormat.heic.rawValue)
+        precondition(UserDefaults.standard.bool(forKey: CameraModel.preferredHighResolutionKey) == true)
+        persistModel.ezEnabled = true
+        // With no saved or built-in formulae, isEZActive stays false so camera never stalls in half-EZ state.
+        precondition(!persistModel.isEZActive, "isEZActive must be false when no formulae exist")
+        // EZ Mode caps high-res temporarily without erasing the user's persisted preference.
+        precondition(UserDefaults.standard.bool(forKey: CameraModel.preferredHighResolutionKey) == true)
+
+        let savedSizeTier = UserDefaults.standard.object(forKey: CameraEZSettings.sizeTierKey)
+        let savedApplyFrame = UserDefaults.standard.object(forKey: CameraEZSettings.applyFrameKey)
+        let savedApplyDarkroom = UserDefaults.standard.object(forKey: CameraEZSettings.applyDarkroomKey)
+        let savedStorage = UserDefaults.standard.object(forKey: CameraEZSettings.storageKey)
+        defer {
+            if let savedSizeTier { UserDefaults.standard.set(savedSizeTier, forKey: CameraEZSettings.sizeTierKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraEZSettings.sizeTierKey) }
+            if let savedApplyFrame { UserDefaults.standard.set(savedApplyFrame, forKey: CameraEZSettings.applyFrameKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraEZSettings.applyFrameKey) }
+            if let savedApplyDarkroom { UserDefaults.standard.set(savedApplyDarkroom, forKey: CameraEZSettings.applyDarkroomKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraEZSettings.applyDarkroomKey) }
+            if let savedStorage { UserDefaults.standard.set(savedStorage, forKey: CameraEZSettings.storageKey) }
+            else { UserDefaults.standard.removeObject(forKey: CameraEZSettings.storageKey) }
+        }
+        UserDefaults.standard.removeObject(forKey: CameraEZSettings.sizeTierKey)
+        UserDefaults.standard.removeObject(forKey: CameraEZSettings.applyFrameKey)
+        UserDefaults.standard.removeObject(forKey: CameraEZSettings.applyDarkroomKey)
+        UserDefaults.standard.removeObject(forKey: CameraEZSettings.storageKey)
+        precondition(CameraEZSettings.defaultApplyFrame == true,
+                     "EZ Apply Frame must default to true")
+        precondition(CameraEZSettings.defaultApplyDarkroom == true,
+                     "EZ Apply Darkroom must default to true")
+        precondition(CameraEZSettings.Storage.allCases == [.photosOnly, .appOnly, .both]
+                     && CameraEZSettings.Storage.allCases.map(\.rawValue) == ["photos_only", "app_only", "keep"],
+                     "Unexpected EZ Storage order/cases: \(CameraEZSettings.Storage.allCases)")
+        precondition(CameraEZSettings.defaultStorage == .both
+                     && CameraEZSettings.Storage(storedValue: "both") == .both
+                     && CameraEZSettings.Storage(storedValue: "keep") == .both,
+                     "EZ Storage default or legacy mapping broken")
+        precondition(CameraEZSettings.defaultSizeTier == .large,
+                     "EZ Mode must default to L (3840px), got \(CameraEZSettings.defaultSizeTier)")
+        precondition(CameraEZSettings.defaultSizeTier.exportSize == .longEdge(3840)
+                     && CameraEZSettings.defaultSizeTier.ezJPEGQuality < 0.90)
+
+        // EZ Mode .appOnly applies random-caption EZ recipe directly in PhotoLibrary without purging.
+        var randomAutoboy = autoboy
+        randomAutoboy.recipe.dateBack?.content = .autoboyCaption
+        randomAutoboy.recipe.dateBack?.randomPhrase = true
+        let phrases = Set((0..<24).compactMap { _ in
+            CameraEZSettings.ezRecipe(
+                from: randomAutoboy, applyFrame: true, applyDarkroom: true,
+                imageSize: CGSize(width: 4032, height: 3024)
+            ).dateBack?.autoboyPhrase
+        })
+        precondition(phrases.count >= 4, "EZ Mode with randomPhrase did not roll varied captions")
+
+        let ezURL = temp.appendingPathComponent("ez-app-only.jpg")
+        try makeJPEG(exifDate: "2026:12:03 12:00:00", r: 0.4, g: 0.5, b: 0.6).write(to: ezURL)
+        let ezPhoto = try await library.importPhoto(ezURL)
+        let processor = CameraEZProcessor()
+        await withCheckedContinuation { continuation in
+            Task {
+                await processor.enqueue(
+                    photo: ezPhoto,
+                    formula: randomAutoboy,
+                    applyFrame: true,
+                    applyDarkroom: true,
+                    storage: .appOnly,
+                    sizeTier: .large,
+                    library: library,
+                    onComplete: { continuation.resume() })
+            }
+        }
+        precondition(library.photo(ezPhoto.id) != nil, ".appOnly must keep photo in App Library")
+        let ezApplied = try library.recipe(ezPhoto.id)
+        precondition(ezApplied?.appliedFormulaLabel?.contains("Autoboy") == true
+                     && ezApplied?.dateBack?.isActiveInFrame == true,
+                     ".appOnly did not persist EZ recipe onto photo")
+
+        print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, exposure bias clamping, format/resolution persistence, Camera EZ Mode, and CameraModel lifecycle reconciliation")
     }
 }

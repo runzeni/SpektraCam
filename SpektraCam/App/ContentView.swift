@@ -72,6 +72,12 @@ struct ContentView: View {
                         await recoverCaptures(library)
                         try? await library.luts.load()
                         try? await library.formulae.load()
+                        if !ProcessInfo.processInfo.arguments.contains("--cleanup-test-library") {
+                            let warmResources = library.images.resources
+                            Task.detached(priority: .utility) {
+                                _ = try? await warmResources.load()
+                            }
+                        }
                         #if DEBUG
                             await FormulaValidation.run(library)
                         #endif
@@ -217,6 +223,9 @@ struct ContentView: View {
                             for (backup, real) in [
                                 ("uitest.backup.detailsExpanded", PhotoInfoPanel.detailsExpandedKey),
                                 ("uitest.backup.loupe", "darkroom.loupe"),
+                                ("uitest.backup.preferredFormat", CameraModel.preferredFormatKey),
+                                ("uitest.backup.preferredHighRes", CameraModel.preferredHighResolutionKey),
+                                ("uitest.backup.ezEnabled", CameraEZSettings.enabledKey),
                             ] {
                                 if let saved = defaults.object(forKey: backup) {
                                     defaults.set(saved, forKey: real)
@@ -236,17 +245,24 @@ struct ContentView: View {
                             at: URL.cachesDirectory.appendingPathComponent("DarkroomOrientationChecks"))
                     } else if args.contains("--reset-test-library") {
                         try? FileManager.default.removeItem(at: base)
+                        let testUserKeys = [
+                            ("uitest.backup.detailsExpanded", PhotoInfoPanel.detailsExpandedKey),
+                            ("uitest.backup.loupe", "darkroom.loupe"),
+                            ("uitest.backup.preferredFormat", CameraModel.preferredFormatKey),
+                            ("uitest.backup.preferredHighRes", CameraModel.preferredHighResolutionKey),
+                            ("uitest.backup.ezEnabled", CameraEZSettings.enabledKey),
+                        ]
                         if !defaults.bool(forKey: "uitest.backup.saved") {
-                            if let v = defaults.object(forKey: PhotoInfoPanel.detailsExpandedKey) {
-                                defaults.set(v, forKey: "uitest.backup.detailsExpanded")
-                            }
-                            if let v = defaults.object(forKey: "darkroom.loupe") {
-                                defaults.set(v, forKey: "uitest.backup.loupe")
+                            for (backup, real) in testUserKeys {
+                                if let v = defaults.object(forKey: real) {
+                                    defaults.set(v, forKey: backup)
+                                }
                             }
                             defaults.set(true, forKey: "uitest.backup.saved")
                         }
-                        defaults.removeObject(forKey: PhotoInfoPanel.detailsExpandedKey)
-                        defaults.removeObject(forKey: "darkroom.loupe")
+                        for (_, real) in testUserKeys {
+                            defaults.removeObject(forKey: real)
+                        }
                     }
                     library = try PhotoLibrary(
                         root: base, cache: base.appendingPathComponent("Cache"))

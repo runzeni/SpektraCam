@@ -69,8 +69,73 @@ typealias OriginalRAWExporter = OriginalFileExporter
 /// Full-resolution SDR geometry export. Film processing must supply its own renderer.
 nonisolated enum PhotoExporter {
     static let formatStorageKey = "export.format"
+    static let sizeStorageKey = "export.size"
     static let qualityStorageKey = "export.quality"
     static let namingStorageKey = "export.naming"
+
+    /// Unified global size tiers used across Single Export, Batch Export, Settings, and EZ Auto-Save.
+    enum SizeTier: String, CaseIterable, Identifiable, Sendable {
+        case full, large, medium, small
+        var id: Self { self }
+
+        var shortTitle: String {
+            switch self {
+            case .full: String(localized: "export.tier.full", defaultValue: "Full")
+            case .large: "L"
+            case .medium: "M"
+            case .small: "S"
+            }
+        }
+
+        var settingsTitle: String {
+            switch self {
+            case .full: String(localized: "export.tier.full_detail", defaultValue: "Full (Original)")
+            case .large: "L (3840 px)"
+            case .medium: "M (2560 px)"
+            case .small: "S (1080 px)"
+            }
+        }
+
+        var exportSize: Size {
+            switch self {
+            case .full: .original
+            case .large: .longEdge(3840)
+            case .medium: .longEdge(2560)
+            case .small: .longEdge(1080)
+            }
+        }
+
+        /// Economic 4:2:0 JPEG quantization keeping EZ L within 3–5 MB even on grainy 12 MP frames.
+        var ezJPEGQuality: Double {
+            switch self {
+            case .full: 0.88
+            case .large: 0.86
+            case .medium: 0.84
+            case .small: 0.82
+            }
+        }
+    }
+
+    enum QualityPreset: Double, CaseIterable, Identifiable, Sendable {
+        case maximum = 0.94
+        case high = 0.88
+        case standard = 0.80
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .maximum: String(localized: "export.maximum", defaultValue: "Maximum")
+            case .high: String(localized: "export.high", defaultValue: "High")
+            case .standard: String(localized: "export.standard", defaultValue: "Standard")
+            }
+        }
+
+        static func nearest(to raw: Double) -> Self {
+            if raw >= 0.91 { return .maximum }
+            if raw >= 0.84 { return .high }
+            return .standard
+        }
+    }
     enum ExportNamingMode: String, CaseIterable, Identifiable, Sendable {
         case spektraCam, original
         var id: Self { self }
@@ -90,9 +155,9 @@ nonisolated enum PhotoExporter {
     }
     static func defaultQuality() -> Double {
         guard let stored = UserDefaults.standard.object(forKey: qualityStorageKey) as? Double else {
-            return 1.0
+            return QualityPreset.high.rawValue
         }
-        return min(max(stored, 0.5), 1.0)
+        return min(max(stored, 0.5), 0.94)
     }
     static func defaultNamingMode() -> ExportNamingMode {
         UserDefaults.standard.string(forKey: namingStorageKey).flatMap(ExportNamingMode.init(rawValue:))
@@ -169,10 +234,20 @@ nonisolated enum PhotoExporter {
         case percent(Int)
         /// A paper layout at this many pixels per inch of the sheet.
         case print(ppi: Int)
-        static let full = Self.original, large = Self.longEdge(4096), medium = Self.longEdge(2048), small = Self.longEdge(1080)
-        static let longEdgePresets = [6000, 4096, 3000, 2048, 1080]
+        static let full = Self.original, large = Self.longEdge(3840), medium = Self.longEdge(2560), small = Self.longEdge(1080)
+        static let longEdgePresets = [6000, 4096, 3000, 2048, 1440]
         static let percentPresets = [75, 50, 25]
         static let ppiPresets = [360, 300, 240]
+
+        var tier: SizeTier? {
+            switch self {
+            case .original: .full
+            case .longEdge(3840): .large
+            case .longEdge(2560): .medium
+            case .longEdge(1080): .small
+            default: nil
+            }
+        }
 
         /// The longest output edge for a picture whose native long edge is `native`; nil keeps
         /// it native. `paperLongInches` is the sheet's long side for `.print`, if there is one.
@@ -251,7 +326,7 @@ nonisolated enum PhotoExporter {
         return result
     }
     static func write(
-        _ image: CGImage, format: Format, quality: Double = 1.0,
+        _ image: CGImage, format: Format, quality: Double = QualityPreset.high.rawValue,
         directory: URL = FileManager.default.temporaryDirectory,
         sourceData: Data? = nil, sourceType: String? = nil, sourceFilename: String? = nil,
         namingMode: ExportNamingMode? = nil, captureDate: Date? = nil
@@ -290,7 +365,7 @@ nonisolated enum PhotoExporter {
         else { throw Failure.encode }
         var options: [CFString: Any] =
             format == .jpeg
-            ? [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0), 1)] : [:]
+            ? [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0.5), 0.95)] : [:]
         if let sourceData {
             options.merge(PhotoSource.exportProperties(sourceData, typeHint: sourceType)) {
                 _, new in new

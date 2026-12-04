@@ -311,6 +311,99 @@ nonisolated enum PhotoSource {
         }
     }
 
+    /// Resolves calibrated scene-linear `As Shot` RAW parameters by inspecting DNG
+    /// `ProfileToneCurve` (50940):
+    /// - Linear Bayer/camera RAWs (`localToneMapAmount <= 0.001`) preserve `baselineExposure`.
+    /// - Computational/gain-table DNGs (`localToneMapAmount > 0.001`, including all Apple ProRAW
+    ///   12/24/48 MP captures across 6×8 and 48×64 `ProfileGainTableMap` tables as well as Project
+    ///   Indigo) pair `BaselineExposure` and `ProfileGainTableMap` inseparably per DNG 1.6. Keeping
+    ///   `localToneMapAmount` active preserves Apple's multi-frame shadow/highlight fusion, while
+    ///   subtracting only the mid-grey `ProfileToneCurve` pre-boost bypassed when `boostAmount = 0`
+    ///   aligns scene-linear middle grey across ProRAW, Bayer RAW, and embedded previews.
+    static func asShotRAWCalibration(
+        _ data: Data, baselineExposure: Float, localToneMapAmount: Float
+    ) -> (baselineExposure: Float, localToneMapAmount: Float) {
+        guard localToneMapAmount > 0.001 else { return (baselineExposure, 0) }
+        return data.withUnsafeBytes { raw in
+            guard raw.count >= 8 else { return (baselineExposure, localToneMapAmount) }
+            let little = raw[0] == 0x49 && raw[1] == 0x49
+            guard little || (raw[0] == 0x4d && raw[1] == 0x4d) else {
+                return (baselineExposure, localToneMapAmount)
+            }
+            func u16(_ o: Int) -> Int {
+                guard o >= 0, o <= raw.count - 2 else { return 0 }
+                return little
+                    ? (Int(raw[o]) | (Int(raw[o + 1]) << 8))
+                    : ((Int(raw[o]) << 8) | Int(raw[o + 1]))
+            }
+            func u32(_ o: Int) -> Int {
+                guard o >= 0, o <= raw.count - 4 else { return 0 }
+                return little
+                    ? (Int(raw[o]) | (Int(raw[o + 1]) << 8) | (Int(raw[o + 2]) << 16)
+                        | (Int(raw[o + 3]) << 24))
+                    : ((Int(raw[o]) << 24) | (Int(raw[o + 1]) << 16) | (Int(raw[o + 2]) << 8)
+                        | Int(raw[o + 3]))
+            }
+            func f32(_ o: Int) -> Float {
+                guard o >= 0, o <= raw.count - 4 else { return .nan }
+                let bits: UInt32 = little
+                    ? (UInt32(raw[o]) | (UInt32(raw[o + 1]) << 8) | (UInt32(raw[o + 2]) << 16)
+                        | (UInt32(raw[o + 3]) << 24))
+                    : ((UInt32(raw[o]) << 24) | (UInt32(raw[o + 1]) << 16)
+                        | (UInt32(raw[o + 2]) << 8) | UInt32(raw[o + 3]))
+                return Float(bitPattern: bits)
+            }
+
+            guard u16(2) == 42 else { return (baselineExposure, localToneMapAmount) }
+            var tcMidEV = 0.0
+            var queue = [u32(4)]
+            var visited = Set<Int>()
+
+            while !queue.isEmpty {
+                let off = queue.removeFirst()
+                guard off >= 8, off <= raw.count - 2, visited.insert(off).inserted else { continue }
+                let count = u16(off)
+                guard count > 0, count <= 512, off + 2 + count * 12 <= raw.count else { continue }
+                for i in 0..<count {
+                    let e = off + 2 + i * 12
+                    let tag = u16(e)
+                    let typ = u16(e + 2)
+                    let cnt = u32(e + 4)
+                    let vo = u32(e + 8)
+                    if tag == 330 {
+                        if cnt == 1 {
+                            queue.append(vo)
+                        } else if cnt <= 16, vo >= 8, vo + cnt * 4 <= raw.count {
+                            for k in 0..<cnt { queue.append(u32(vo + k * 4)) }
+                        }
+                    } else if tag == 50940, typ == 11, cnt >= 4, cnt <= 4096,
+                        vo >= 8, vo + cnt * 4 <= raw.count
+                    {
+                        let pts = cnt / 2
+                        var prevX: Float = 0
+                        var prevY: Float = 0
+                        for p in 0..<pts {
+                            let x = f32(vo + p * 8)
+                            let y = f32(vo + p * 8 + 4)
+                            guard x.isFinite, y.isFinite else { break }
+                            if x >= 0.184 && p > 0 {
+                                let t = (0.184 - prevX) / max(x - prevX, 1e-6)
+                                let ym = Double(prevY + t * (y - prevY))
+                                if ym > 1e-4 { tcMidEV = log2(ym / 0.184) }
+                                break
+                            }
+                            prevX = x
+                            prevY = y
+                        }
+                    }
+                }
+            }
+
+            let adjustedBaseline = baselineExposure + Float(min(0.0, tcMidEV))
+            return (adjustedBaseline, localToneMapAmount)
+        }
+    }
+
     /// Copy capture facts only. Pixel-dependent RAW, HDR and thumbnail tags cannot describe a new SDR render.
     static func exportProperties(_ data: Data, typeHint: String?) -> [CFString: Any] {
         guard let source = imageSource(data, typeHint: typeHint) else { return [:] }

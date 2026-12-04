@@ -7,15 +7,22 @@ struct AlbumPager: UIViewControllerRepresentable {
     let images: LibraryImages
     @Binding var selection: UUID
     var bottomInset: CGFloat = 132
+    var zoomedBottomInset: CGFloat = 132
     var usePortraitReference = true
-    var onTap: () -> Void = {}
+    var showOriginal = false
 
     fileprivate struct ViewportStyle: Equatable {
         var bottomInset: CGFloat
+        var zoomedBottomInset: CGFloat
         var usePortraitReference: Bool
+        var showOriginal: Bool
     }
     private var viewportStyle: ViewportStyle {
-        ViewportStyle(bottomInset: bottomInset, usePortraitReference: usePortraitReference)
+        ViewportStyle(
+            bottomInset: bottomInset,
+            zoomedBottomInset: zoomedBottomInset,
+            usePortraitReference: usePortraitReference,
+            showOriginal: showOriginal)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -45,8 +52,7 @@ struct AlbumPager: UIViewControllerRepresentable {
         var renderKey: String
         fileprivate var style: ViewportStyle
         fileprivate init(
-            photo: LibraryPhoto, images: LibraryImages, style: ViewportStyle,
-            onTap: @escaping () -> Void
+            photo: LibraryPhoto, images: LibraryImages, style: ViewportStyle
         ) {
             photoID = photo.id
             renderKey = photo.renderKey
@@ -54,7 +60,9 @@ struct AlbumPager: UIViewControllerRepresentable {
             super.init(
                 rootView: AlbumPhotoPage(
                     photo: photo, images: images, bottomInset: style.bottomInset,
-                    usePortraitReference: style.usePortraitReference, onTap: onTap))
+                    zoomedBottomInset: style.zoomedBottomInset,
+                    usePortraitReference: style.usePortraitReference,
+                    showOriginal: style.showOriginal))
             view.backgroundColor = .clear
         }
         @MainActor required dynamic init?(coder: NSCoder) {
@@ -69,8 +77,6 @@ struct AlbumPager: UIViewControllerRepresentable {
         private var requestedDuringTransition: UUID?
         private var transitionSelection: UUID?
         init(_ parent: AlbumPager) { self.parent = parent }
-        /// Pages outlive updates, so they call through to the current parent.
-        private var tap: () -> Void { { [weak self] in self?.parent.onTap() } }
         fileprivate func syncPages(photos: [LibraryPhoto], style: ViewportStyle) {
             for (id, page) in pages where page.style != style {
                 guard let photo = photos.first(where: { $0.id == id }) else { continue }
@@ -78,7 +84,9 @@ struct AlbumPager: UIViewControllerRepresentable {
                 page.renderKey = photo.renderKey
                 page.rootView = AlbumPhotoPage(
                     photo: photo, images: parent.images, bottomInset: style.bottomInset,
-                    usePortraitReference: style.usePortraitReference, onTap: tap)
+                    zoomedBottomInset: style.zoomedBottomInset,
+                    usePortraitReference: style.usePortraitReference,
+                    showOriginal: style.showOriginal)
             }
         }
         private func page(_ photo: LibraryPhoto) -> Page {
@@ -89,11 +97,13 @@ struct AlbumPager: UIViewControllerRepresentable {
                     page.style = style
                     page.rootView = AlbumPhotoPage(
                         photo: photo, images: parent.images, bottomInset: style.bottomInset,
-                        usePortraitReference: style.usePortraitReference, onTap: tap)
+                        zoomedBottomInset: style.zoomedBottomInset,
+                        usePortraitReference: style.usePortraitReference,
+                        showOriginal: style.showOriginal)
                 }
                 return page
             }
-            let page = Page(photo: photo, images: parent.images, style: style, onTap: tap)
+            let page = Page(photo: photo, images: parent.images, style: style)
             pages[photo.id] = page
             return page
         }

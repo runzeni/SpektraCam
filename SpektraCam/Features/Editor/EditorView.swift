@@ -14,6 +14,7 @@ struct EditorView: View {
     @State private var closeFailure: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appAccent) private var accent
+    @Environment(\.scenePhase) private var scenePhase
     @State private var activeTool: EditorTool? = .develop
     @State private var panelExpanded = false
     @State private var infoExpanded = false
@@ -32,6 +33,7 @@ struct EditorView: View {
     @State private var filmCropSession: FilmFrameCropSession?
     @State private var cropUndoGroupOpen = false
     @State private var lastCropEditedRecipe: EditRecipe?
+    @State private var isStraightening = false
     @State private var showOriginal = false
     @AppStorage(EditorDefaults.compareUsesCropKey) private var compareUsesCrop = true
     @State private var showPasteLook = false
@@ -40,7 +42,16 @@ struct EditorView: View {
     @State private var showResetConfirmation = false
     @State private var showRenderProgress = false
     @State private var layout = WorkspaceLayout.stacked
+    @State private var workspaceWidth: CGFloat = 393
     @State private var systemVerticalBar = false
+    @State private var navBarMargin: CGFloat? = nil
+
+    private var outerMargin: CGFloat {
+        if let navBarMargin { return navBarMargin }
+        return WorkspaceGrid.defaultOuterMargin(
+            width: workspaceWidth, systemVerticalBar: systemVerticalBar,
+            isPad: UIDevice.current.userInterfaceIdiom == .pad)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,8 +59,9 @@ struct EditorView: View {
                 Group {
                     if showDarkroom {
                         DarkroomWorkspace(
-                            session: session, state: $darkroomState, suspended: showExport,
-                            layout: layout, adjustCrop: { openDarkroomCrop(groupingStarted: $0) })
+                            session: session, state: $darkroomState, suspended: showExport || scenePhase == .background,
+                            layout: layout, outerMargin: outerMargin, systemVerticalBar: systemVerticalBar,
+                            adjustCrop: { openDarkroomCrop(groupingStarted: $0) })
                     } else {
                         editorWorkspace
                     }
@@ -59,26 +71,46 @@ struct EditorView: View {
                         activeTool: toolSelection, darkroomActive: showDarkroom,
                         openDarkroom: openDarkroom, export: { showExport = true }
                     )
-                    .padding(.horizontal, 8)
+                    .padding(.leading, WorkspaceGrid.columnSpacing)
+                    .padding(.trailing, outerMargin)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if layout == .stacked && !systemVerticalBar {
                 EditorBottomBar(
                     activeTool: toolSelection, darkroomActive: showDarkroom,
+                    horizontalMargin: outerMargin,
                     openDarkroom: openDarkroom, export: { showExport = true })
             }
         }
-        .onGeometryChange(for: WorkspaceLayout.self) { WorkspaceLayout($0.size) } action: { layout = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            layout = WorkspaceLayout(size)
+            if size.width > 0 { workspaceWidth = size.width }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                session.suspendForBackground()
+            } else if phase == .active && !showExport {
+                session.resumeAfterExport()
+            }
+        }
         .ignoresSafeArea(.keyboard)
         .background(PhotoTheme.canvas)
         .onSystemVerticalBar { systemVerticalBar = $0 }
+        .onNavigationBarMargin { navBarMargin = $0 }
         .background(EditorNavigationGuard().allowsHitTesting(false))
         .formulaImportHost(library: library, controller: $formulaImporter)
         .sheet(isPresented: $showSaveFormula) {
             SaveFormulaSheet(
                 library: library, recipe: session.recipe,
-                neutralTemperature: session.photo.rawTemperature)
+                neutralTemperature: session.photo.rawTemperature
+            ) { saved in
+                session.update(key: "formula.saved") {
+                    let digest = $0.formulaStateDigest
+                    $0.appliedFormula = EditRecipe.AppliedFormula(
+                        id: saved.id, name: saved.name, baseDigest: digest)
+                }
+            }
         }
         .sheet(isPresented: $showPasteLook) {
             if let clip = library.copiedLook {
@@ -87,6 +119,10 @@ struct EditorView: View {
                     session.update(key: "look.paste") {
                         $0 = $0.taking(
                             parts, from: clip.recipe, rawTarget: session.photo.rawTemperature != nil)
+                        if parts.contains(.darkroom), let db = $0.dateBack, db.randomPhrase, db.usesCaption {
+                            $0.dateBack?.autoboyPhrase =
+                                DateBackConfig.AutoboyPhrase.allCases.randomElement() ?? .iLoveYou
+                        }
                     }
                 }
             }
@@ -139,6 +175,9 @@ struct EditorView: View {
             String(localized: "editor.couldn_t_save_edits", defaultValue: "Couldn’t save edits"),
             message: $closeFailure)
         .task {
+            if let photoID {
+                library.resolveLocationIfNeeded(for: photoID)
+            }
             await library.images.beginEditing(owner: session.id)
             guard !Task.isCancelled else {
                 await library.images.endEditing(owner: session.id)
@@ -157,6 +196,10 @@ struct EditorView: View {
         .onChange(of: activeTool) { _, _ in
             showOriginal = false
             panelExpanded = false
+        }
+        .onChange(of: showDarkroom, initial: true) { _, active in
+            session.isDarkroomActive = active
+            if !active { session.resumeRendering() }
         }
         .onChange(of: session.recipe) { _, updated in
             syncFilmCropSessionIfNeeded(updated)
@@ -256,7 +299,7 @@ struct EditorView: View {
                     if activeTool == .crop && tool != .crop {
                         endCropEditingIfNeeded()
                     }
-                    cropReturnsToDarkroom = tool == .crop && showDarkroom && session.recipe.filmEdgeLayout != nil
+                    cropReturnsToDarkroom = tool == .crop && showDarkroom
                     if cropReturnsToDarkroom { toolBeforeDarkroomCrop = activeTool }
                     if tool == .crop && (activeTool != .crop || showDarkroom) {
                         beginCropEditing(groupingAlreadyStarted: false)
@@ -285,7 +328,7 @@ struct EditorView: View {
     /// The photo keeps the leading side; the open tool's controls fill a column beside it.
     private var sideBySideWorkspace: some View {
         GeometryReader { workspace in
-            HStack(spacing: 0) {
+            HStack(spacing: WorkspaceGrid.columnSpacing) {
                 canvas
                     .overlay(alignment: .top) {
                         if activeTool != .crop {
@@ -298,16 +341,20 @@ struct EditorView: View {
                     }
                 if activeTool == .crop {
                     toolPanel
-                        .padding(.top, 12)
+                        .padding(.top, 8)
                         .frame(maxHeight: .infinity)
-                        .clipShape(.rect(cornerRadius: 24))
-                        .adaptiveGlassRect(cornerRadius: 24)
+                        .clipShape(.rect(cornerRadius: WorkspaceGrid.inspectorCornerRadius))
+                        .adaptiveGlassRect(cornerRadius: WorkspaceGrid.inspectorCornerRadius)
                         .frame(width: WorkspaceLayout.panelWidth(in: workspace.size.width))
-                        .padding(.leading, 8).padding(.vertical, 8)
+                        .padding(.top, WorkspaceGrid.topOverlayOffset)
+                        .padding(.bottom, WorkspaceGrid.sideBySideBottomGap)
+                        .padding(.trailing, systemVerticalBar ? outerMargin : 0)
                 } else if activeTool != nil {
                     inspector(height: nil)
                         .frame(width: WorkspaceLayout.panelWidth(in: workspace.size.width))
-                        .padding(.leading, 8).padding(.vertical, 8)
+                        .padding(.top, WorkspaceGrid.topOverlayOffset)
+                        .padding(.bottom, WorkspaceGrid.sideBySideBottomGap)
+                        .padding(.trailing, systemVerticalBar ? outerMargin : 0)
                 }
             }
         }
@@ -323,7 +370,8 @@ struct EditorView: View {
                         if activeTool != nil && activeTool != .crop {
                             let maximum = maximumPanelHeight(in: workspace.size.height)
                             inspector(height: panelExpanded ? maximum : min(maximum, collapsedPanelHeight))
-                                .padding(.horizontal, 12).padding(.bottom, 6)
+                                .padding(.horizontal, outerMargin)
+                                .padding(.bottom, WorkspaceGrid.stackedBottomGap)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                                 .onGeometryChange(for: Int?.self) {
                                     let frame = $0.frame(in: .global)
@@ -346,9 +394,13 @@ struct EditorView: View {
             if activeTool == .crop { toolPanel }
         }
     }
+    private var effectiveLocationName: String? {
+        photoID.flatMap { library.photo($0)?.locationName } ?? locationName
+    }
+
     private func editorInfoOverlay(maxHeight: CGFloat) -> some View {
         EditorInfoBar(
-            session: session, showingOriginal: showOriginal, location: locationName,
+            session: session, showingOriginal: showOriginal, location: effectiveLocationName,
             onInteraction: { if panelExpanded { setExpanded(false) } },
             onExpandedChange: { expanded in
                 infoExpanded = expanded
@@ -360,7 +412,8 @@ struct EditorView: View {
                 copy: { library.copyLook(session.recipe, from: photoID) },
                 paste: { showPasteLook = true }),
             formulae: FormulaStrip(
-                library: library, canSave: session.hasEdits, identifier: "editor",
+                library: library, activeFormulaID: session.recipe.appliedFormula?.id,
+                canSave: session.hasEdits, identifier: "editor",
                 importer: $formulaImporter,
                 apply: { formula in
                     session.update(key: "formula.apply") {
@@ -370,8 +423,15 @@ struct EditorView: View {
                 },
                 save: { showSaveFormula = true })
         )
-        .frame(maxWidth: layout == .sideBySide ? 680 : .infinity)
-        .padding(.horizontal, 12).padding(.top, 4)
+        .frame(maxWidth: .infinity)
+        .padding(.leading, outerMargin)
+        .padding(
+            .trailing,
+            layout == .sideBySide
+                ? ((activeTool == nil && systemVerticalBar) ? outerMargin : 0)
+                : outerMargin
+        )
+        .padding(.top, WorkspaceGrid.topOverlayOffset)
     }
     private func finish() {
         guard !closing else { return }
@@ -395,13 +455,13 @@ struct EditorView: View {
         return support.coverScale > 1.0005 ? support.visibleCropRect : nil
     }
     private func beginCropEditing(groupingAlreadyStarted: Bool = false) {
+        if !groupingAlreadyStarted && !cropUndoGroupOpen {
+            session.beginUndoGroup()
+            cropUndoGroupOpen = true
+        } else if groupingAlreadyStarted {
+            cropUndoGroupOpen = true
+        }
         if session.recipe.filmEdgeLayout != nil {
-            if !groupingAlreadyStarted && !cropUndoGroupOpen {
-                session.beginUndoGroup()
-                cropUndoGroupOpen = true
-            } else if groupingAlreadyStarted {
-                cropUndoGroupOpen = true
-            }
             if let preGate = session.preFilmEdgeCrop {
                 filmCropSession = FilmFrameCropSession(baseCrop: preGate, isPreGateBase: true)
             } else {
@@ -414,12 +474,30 @@ struct EditorView: View {
         }
     }
     private func endCropEditingIfNeeded() {
+        isStraightening = false
         if cropUndoGroupOpen {
             session.endUndoGroup()
             cropUndoGroupOpen = false
         }
         filmCropSession = nil
         lastCropEditedRecipe = nil
+    }
+    private func cancelCropEditing() {
+        dismissActiveInput()
+        withAnimation(transitionAnimation) {
+            isStraightening = false
+            session.revertOpenUndoGroup()
+            cropUndoGroupOpen = false
+            filmCropSession = nil
+            lastCropEditedRecipe = nil
+            if cropReturnsToDarkroom {
+                activeTool = toolBeforeDarkroomCrop
+                cropReturnsToDarkroom = false
+                showDarkroom = true
+            } else {
+                activeTool = nil
+            }
+        }
     }
     private func syncFilmCropSessionIfNeeded(_ updated: EditRecipe) {
         guard activeTool == .crop, updated != lastCropEditedRecipe else { return }
@@ -533,7 +611,8 @@ struct EditorView: View {
                 CropCanvas(
                     image: session.geometryImage, selection: filmCropSelectionBinding,
                     geometry: session.binding(\.geometry, key: "crop.framing"),
-                    filmGateNormalizedRect: darkroomGateIndicatorRect
+                    filmGateNormalizedRect: darkroomGateIndicatorRect,
+                    isStraightening: isStraightening
                 )
                 .allowsHitTesting(!session.isRendering)
             } else {
@@ -545,7 +624,7 @@ struct EditorView: View {
                     // Beside its controls the photo has the full height, so it sits in the middle.
                     topAligned: layout == .stacked,
                     onTap: { point in
-                        if panelExpanded, let minY = inspectorMinY, point.y < CGFloat(minY) - 44 {
+                        if panelExpanded, let minY = inspectorMinY, point.y < CGFloat(minY) - 8 {
                             setExpanded(false)
                         }
                     },
@@ -572,8 +651,12 @@ struct EditorView: View {
                             ? String(localized: "common.on", defaultValue: "On")
                             : String(localized: "common.off", defaultValue: "Off"))
                     .accessibilityIdentifier("editor.monochrome")
-                    .padding(.top, 4 + PhotoInfoPanel.collapsedHeight + 8)
-                    .padding(.leading, 12)
+                    .padding(
+                        .top,
+                        WorkspaceGrid.topOverlayOffset + PhotoInfoPanel.collapsedHeight
+                            + WorkspaceGrid.belowBubbleSpacing
+                    )
+                    .padding(.leading, outerMargin)
                     .opacity(infoExpanded ? 0 : 1)
                     .allowsHitTesting(!infoExpanded)
                     .accessibilityHidden(infoExpanded)
@@ -581,14 +664,24 @@ struct EditorView: View {
                 .overlay(alignment: .topTrailing) {
                     Button(compareTitle, systemImage: "square.on.square") {
                         showOriginal.toggle()
+                        Haptics.selection()
                         if panelExpanded { setExpanded(false) }
                     }
                     .accessibilityAddTraits(showOriginal ? .isSelected : [])
                     .photoActionStyle(selected: showOriginal)
                     .accessibilityLabel(compareTitle)
                     .accessibilityIdentifier("editor.compare")
-                    .padding(.top, 4 + PhotoInfoPanel.collapsedHeight + 8)
-                    .padding(.trailing, 12)
+                    .padding(
+                        .top,
+                        WorkspaceGrid.topOverlayOffset + PhotoInfoPanel.collapsedHeight
+                            + WorkspaceGrid.belowBubbleSpacing
+                    )
+                    .padding(
+                        .trailing,
+                        layout == .sideBySide
+                            ? ((activeTool == nil && systemVerticalBar) ? outerMargin : 0)
+                            : outerMargin
+                    )
                     .opacity(infoExpanded ? 0 : 1)
                     .allowsHitTesting(!infoExpanded)
                     .accessibilityHidden(infoExpanded)
@@ -654,6 +747,7 @@ struct EditorView: View {
                     lastCropEditedRecipe = session.recipe
                 },
                 reset: resetCropSelection,
+                cancel: cancelCropEditing,
                 done: {
                     if cropReturnsToDarkroom {
                         finishDarkroomCrop()
@@ -666,15 +760,18 @@ struct EditorView: View {
                 },
                 canReset: canResetCrop,
                 showsBackground: layout == .stacked,
+                outerMargin: outerMargin,
                 onSelectFilmFrame: selectFilmFrame,
                 onSetFilmOrientation: setFilmOrientation,
-                onStraightenEditingChanged: {
-                    session.setInteraction(key: "straighten", active: $0)
+                onStraightenEditingChanged: { active in
+                    isStraightening = active
+                    session.setInteraction(key: "straighten", active: active)
                 })
         case .develop:
             if session.recipe.look.mode == .spektrafilm {
                 DevelopPanel(session: session)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, WorkspaceGrid.panelHorizontalPadding)
+                    .padding(.vertical, 10)
                     .disabled(!session.recipe.look.enabled)
                     .transition(.opacity)
             } else {
@@ -700,7 +797,7 @@ struct EditorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10, content: content)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, WorkspaceGrid.panelHorizontalPadding)
                 .padding(.vertical, 10)
         }
         .id(id).accessibilityIdentifier("editor.controls")
@@ -768,14 +865,13 @@ struct EditorView: View {
                 .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil, alignment: .top)
                 .frame(height: height, alignment: .top)
                 .clipped()
-                .adaptiveGlassRect(cornerRadius: 22)
+                .adaptiveGlassRect(cornerRadius: WorkspaceGrid.inspectorCornerRadius)
         }
     }
 
     private var imageAspect: CGFloat {
-        let source = session.photo.preview
-        let aspect = CGFloat(source.width) / CGFloat(source.height)
-        return session.recipe.geometry.quarterTurns % 2 == 0 ? aspect : 1 / aspect
+        let size = session.uprightSize
+        return size.width / max(1, size.height)
     }
 
 }

@@ -7,24 +7,25 @@
 <meta name="referrer" content="no-referrer">
 <title>SpektraCam Formula</title>
 <!--
-  The page a formula link or QR code opens: https://runzeni.github.io/spektracam/f#1.<formula>
+  The page a formula link or QR code opens: https://runzeni.github.io/spektracam/f#2.<formula>
   The formula is the part after "#". A browser never sends that part to a server, and this page
   loads nothing from anywhere, so the formula stays on the device that opens it.
-  Packing "1": the .rnformula JSON, raw DEFLATE, URL-safe Base64 (see Models/FormulaLink.swift).
+  Packing "2": tagged binary delta (TLV + append-only registries), 1-byte raw/DEFLATE flag, uppercase Base36.
+  Packing "1": legacy .rnformula JSON, raw DEFLATE, URL-safe Base64 (see Models/FormulaLink.swift).
 -->
 <style>
-  :root { --paper: #f4f1ea; --ink: #1a1a1c; --faint: #6f6c66; --rule: #d9d4c9; --button: #1a1a1c; --on-button: #f4f1ea; }
+  :root { --paper: #f7f6f1; --ink: #141413; --faint: #706d66; --rule: #d9d4c9; --button: #141413; --on-button: #f7f6f1; }
   @media (prefers-color-scheme: dark) {
     :root { --paper: #161617; --ink: #f1eee7; --faint: #a19d95; --rule: #34332f; --button: #f1eee7; --on-button: #161617; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
   main { max-width: 26rem; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; }
-  .kicker { font-size: .7rem; font-weight: 600; letter-spacing: .16em; color: var(--faint); text-transform: uppercase; }
+  .kicker { font-size: .75rem; font-weight: 500; color: var(--faint); }
   h1 { font-size: 1.7rem; line-height: 1.2; margin: .25rem 0 0; overflow-wrap: anywhere; }
   .note { color: var(--faint); margin: .35rem 0 0; overflow-wrap: anywhere; }
   hr { border: 0; border-top: 1px solid var(--ink); margin: 1rem 0 .5rem; }
-  h2 { font-size: .68rem; font-weight: 600; letter-spacing: .12em; color: var(--faint); text-transform: uppercase; margin: 1rem 0 .2rem; }
+  h2 { font-size: .75rem; font-weight: 600; color: var(--ink); margin: 1rem 0 .2rem; }
   dl { margin: 0; }
   dl div { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-bottom: 1px solid var(--rule); }
   dt { color: var(--faint); }
@@ -61,134 +62,849 @@
 </main>
 <script>
 "use strict";
-const zh = (navigator.language || "").toLowerCase().startsWith("zh");
-const text = zh ? {
-  kicker: "SpektraCam 配方", open: "在 SpektraCam 中打开", save: "下载配方文件",
-  private: "直接从此链接在本地解码。",
-  problemTitle: "这里没有配方", about: "是一款免费、开源的 iPhone 与 iPad 胶片模拟 App。",
-  none: "此链接不包含配方。", broken: "此链接不完整或已损坏。", newer: "此配方需要更新版本的 SpektraCam。",
-  old: "此浏览器无法读取配方。请在 SpektraCam 中打开链接。",
-  look: "个性化", exposure: "曝光", darkroom: "暗房", film: "胶片", print: "印相", scan: "直接扫描",
-  lut: "3D LUT", contrast: "反差曲线", grain: "颗粒", halation: "光晕", on: "开", off: "关", bw: "黑白", original: "原图",
-  ev: "曝光", warmth: "冷暖", tint: "色调", paper: "相纸", edge: "胶片边缘", included: "已包含", asImage: "随影像",
-  still35: "35 mm 静态", cine35: "35 mm 电影",
-} : {
-  none: "This link does not carry a formula.", broken: "This link is incomplete or damaged.",
-  newer: "This formula needs a newer version of SpektraCam.",
-  old: "This browser cannot read the formula. Open the link in SpektraCam instead.",
-  look: "Look", exposure: "Exposure", darkroom: "Darkroom", film: "Film", print: "Print", scan: "Direct scan",
-  lut: "3D LUT", contrast: "S-curve", grain: "Grain", halation: "Halation", on: "On", off: "Off", bw: "Black & White", original: "Original",
-  ev: "Exposure", warmth: "Warmth", tint: "Tint", paper: "Paper", edge: "Film edge", included: "Included", asImage: "As image",
-  still35: "35 mm still", cine35: "35 mm cine",
+
+// Append-only wire registries synchronized 1:1 with Models/FormulaLink.swift.
+const DEFAULT_UPSTREAM_REVISION = "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc";
+const TIMESTAMP_EPOCH = 1767225600;
+const WIRE_SUBVERSION = 1;
+
+const WIRE_FILMS = [
+  "fujifilm_c200", "fujifilm_pro_400h", "fujifilm_provia_100f", "fujifilm_velvia_100", "fujifilm_xtra_400",
+  "kodak_ektachrome_100", "kodak_ektar_100", "kodak_gold_200", "kodak_kodachrome_64", "kodak_portra_160",
+  "kodak_portra_400", "kodak_portra_800", "kodak_portra_800_push1", "kodak_portra_800_push2",
+  "kodak_ultramax_400", "kodak_verita_200d", "kodak_vision3_200t", "kodak_vision3_250d",
+  "kodak_vision3_500t", "kodak_vision3_50d",
+];
+const WIRE_PRINTS = [
+  "fujifilm_crystal_archive_typeii", "kodak_2383", "kodak_2393", "kodak_ektacolor_edge",
+  "kodak_endura_premier", "kodak_portra_endura", "kodak_supra_endura", "kodak_ultra_endura",
+];
+const WIRE_PARAMS = [
+  "film_render.density_curve_gamma",
+  "film_render.grain.active",
+  "film_render.grain.sublayers_active",
+  "film_render.grain.particle_area_um2",
+  "film_render.grain.particle_scale[0]",
+  "film_render.grain.particle_scale[1]",
+  "film_render.grain.particle_scale[2]",
+  "film_render.grain.particle_scale_layers[0]",
+  "film_render.grain.particle_scale_layers[1]",
+  "film_render.grain.particle_scale_layers[2]",
+  "film_render.grain.density_min[0]",
+  "film_render.grain.density_min[1]",
+  "film_render.grain.density_min[2]",
+  "film_render.grain.uniformity[0]",
+  "film_render.grain.uniformity[1]",
+  "film_render.grain.uniformity[2]",
+  "film_render.grain.blur",
+  "film_render.grain.blur_dye_clouds_um",
+  "film_render.grain.micro_structure[0]",
+  "film_render.grain.micro_structure[1]",
+  "film_render.grain.n_sub_layers",
+  "film_render.halation.active",
+  "film_render.halation.scatter_amount",
+  "film_render.halation.scatter_spatial_scale",
+  "film_render.halation.halation_amount",
+  "film_render.halation.halation_spatial_scale",
+  "film_render.halation.scatter_core_um[0]",
+  "film_render.halation.scatter_core_um[1]",
+  "film_render.halation.scatter_core_um[2]",
+  "film_render.halation.scatter_tail_um[0]",
+  "film_render.halation.scatter_tail_um[1]",
+  "film_render.halation.scatter_tail_um[2]",
+  "film_render.halation.scatter_tail_weight[0]",
+  "film_render.halation.scatter_tail_weight[1]",
+  "film_render.halation.scatter_tail_weight[2]",
+  "film_render.halation.boost_ev",
+  "film_render.halation.boost_range",
+  "film_render.halation.protect_ev",
+  "film_render.halation.halation_strength[0]",
+  "film_render.halation.halation_strength[1]",
+  "film_render.halation.halation_strength[2]",
+  "film_render.halation.halation_first_sigma_um[0]",
+  "film_render.halation.halation_first_sigma_um[1]",
+  "film_render.halation.halation_first_sigma_um[2]",
+  "film_render.halation.halation_n_bounces",
+  "film_render.halation.halation_bounce_decay",
+  "film_render.halation.halation_renormalize",
+  "film_render.dir_couplers.active",
+  "film_render.dir_couplers.amount",
+  "film_render.dir_couplers.inhibition_samelayer",
+  "film_render.dir_couplers.inhibition_interlayer",
+  "film_render.dir_couplers.gamma_samelayer_rgb[0]",
+  "film_render.dir_couplers.gamma_samelayer_rgb[1]",
+  "film_render.dir_couplers.gamma_samelayer_rgb[2]",
+  "film_render.dir_couplers.gamma_interlayer_r_to_gb[0]",
+  "film_render.dir_couplers.gamma_interlayer_r_to_gb[1]",
+  "film_render.dir_couplers.gamma_interlayer_g_to_rb[0]",
+  "film_render.dir_couplers.gamma_interlayer_g_to_rb[1]",
+  "film_render.dir_couplers.gamma_interlayer_b_to_rg[0]",
+  "film_render.dir_couplers.gamma_interlayer_b_to_rg[1]",
+  "film_render.dir_couplers.diffusion_size_um",
+  "film_render.dir_couplers.diffusion_tail_um",
+  "film_render.dir_couplers.diffusion_tail_weight",
+  "film_render.glare.active",
+  "film_render.glare.percent",
+  "film_render.glare.roughness",
+  "film_render.glare.blur",
+  "print_render.glare.active",
+  "print_render.glare.percent",
+  "print_render.glare.roughness",
+  "print_render.glare.blur",
+  "print_render.density_curves_morph.active",
+  "print_render.density_curves_morph.gamma_factor",
+  "print_render.density_curves_morph.gamma_factor_fast",
+  "print_render.density_curves_morph.gamma_factor_slow",
+  "print_render.density_curves_morph.gamma_factor_red",
+  "print_render.density_curves_morph.gamma_factor_green",
+  "print_render.density_curves_morph.gamma_factor_blue",
+  "print_render.density_curves_morph.developer_exhaustion",
+  "camera.exposure_compensation_ev",
+  "camera.auto_exposure",
+  "camera.auto_exposure_method",
+  "camera.lens_blur_um",
+  "camera.film_format_mm",
+  "camera.filter_uv[0]",
+  "camera.filter_uv[1]",
+  "camera.filter_uv[2]",
+  "camera.filter_ir[0]",
+  "camera.filter_ir[1]",
+  "camera.filter_ir[2]",
+  "camera.diffusion_filter.active",
+  "camera.diffusion_filter.filter_family",
+  "camera.diffusion_filter.strength",
+  "camera.diffusion_filter.spatial_scale",
+  "camera.diffusion_filter.halo_warmth",
+  "camera.diffusion_filter.core_intensity",
+  "camera.diffusion_filter.core_size",
+  "camera.diffusion_filter.halo_intensity",
+  "camera.diffusion_filter.halo_size",
+  "camera.diffusion_filter.bloom_intensity",
+  "camera.diffusion_filter.bloom_size",
+  "enlarger.illuminant",
+  "enlarger.print_exposure",
+  "enlarger.print_exposure_compensation",
+  "enlarger.normalize_print_exposure",
+  "enlarger.y_filter_shift",
+  "enlarger.m_filter_shift",
+  "enlarger.y_filter_neutral",
+  "enlarger.m_filter_neutral",
+  "enlarger.c_filter_neutral",
+  "enlarger.lens_blur",
+  "enlarger.diffusion_filter.active",
+  "enlarger.diffusion_filter.filter_family",
+  "enlarger.diffusion_filter.strength",
+  "enlarger.diffusion_filter.spatial_scale",
+  "enlarger.diffusion_filter.halo_warmth",
+  "enlarger.diffusion_filter.core_intensity",
+  "enlarger.diffusion_filter.core_size",
+  "enlarger.diffusion_filter.halo_intensity",
+  "enlarger.diffusion_filter.halo_size",
+  "enlarger.diffusion_filter.bloom_intensity",
+  "enlarger.diffusion_filter.bloom_size",
+  "enlarger.preflash_exposure",
+  "enlarger.preflash_y_filter_shift",
+  "enlarger.preflash_m_filter_shift",
+  "scanner.lens_blur",
+  "scanner.white_correction",
+  "scanner.black_correction",
+  "scanner.white_level",
+  "scanner.black_level",
+  "scanner.unsharp_mask[0]",
+  "scanner.unsharp_mask[1]",
+];
+const WIRE_CHOICES = {
+  "camera.auto_exposure_method": [
+    "center_weighted", "matrix", "multi_zone", "partial", "highlight_weighted", "median", "average",
+  ],
+  "camera.diffusion_filter.filter_family": [
+    "glimmerglass", "black_pro_mist", "pro_mist", "cinebloom",
+  ],
+  "enlarger.illuminant": ["TH-KG3"],
+  "enlarger.diffusion_filter.filter_family": [
+    "glimmerglass", "black_pro_mist", "pro_mist", "cinebloom",
+  ],
 };
-if (zh) document.documentElement.lang = "zh-Hans";
-for (const node of document.querySelectorAll("[data-t]")) if (text[node.dataset.t]) node.textContent = text[node.dataset.t];
+const WIRE_PAPERS = ["asImage", "fourBySix", "fiveBySeven", "eightByTen", "square", "fourByFive", "elevenByFourteen", "a4"];
+const WIRE_ORIENTATIONS = ["automatic", "portrait", "landscape"];
+const WIRE_BLADES = ["precise", "natural", "rough"];
+const WIRE_EDGE_MODES = ["automatic", "manual"];
+const WIRE_EDGE_TYPES = ["negativePrint", "invertedScan", "reversalScan", "cinemaPrint", "negativeScan"];
+const WIRE_EDGE_FORMATS = ["film35", "roll120"];
+const WIRE_FRAMES35 = ["full", "half", "panorama"];
+const WIRE_SOURCE_PERFORATIONS = ["auto", "stillKS", "cineBH"];
+const WIRE_ROLL_FRAMES = ["six45", "six6", "six7", "six9"];
+const WIRE_ROLL_GATES = ["plain", "hasselblad", "toy"];
+const WIRE_LEAK_KINDS = ["back", "front"];
+const WIRE_LEAK_SHAPES = ["glow", "streak", "flare", "burn"];
+const WIRE_DATE_STYLES = ["autoboy_square", "dot_matrix_5x7", "micro_7seg", "classic_7seg", "rebate_135_exif", "rebate_120_exif"];
+const WIRE_DATE_CONTENTS = ["yy_mm_dd", "mm_dd_yy", "dd_mm_yy", "kanji_yy_mm_dd", "yyyy_mm_dd", "date_time", "exif", "preset_caption"];
+const WIRE_DUAL_ARRANGEMENTS = ["date_left_caption_right", "caption_left_date_right"];
+const WIRE_LED_TONES = ["yellow_586", "amber_592", "orange_red_612", "deep_red_630"];
+const WIRE_CORNERS = ["bottom_left", "bottom_right"];
+const WIRE_VERTICAL_HOLDS = ["grip_top", "grip_bottom", "horizontal"];
+const WIRE_AUTOBOY_PHRASES = [
+  "g2_i_heart_you", "c1_i_love_you", "c2_thank_you", "c7_seasons_greeting",
+  "c3_happy_birthday", "c4_congratulations", "c6_merry_xmas", "c5_happy_new_year",
+  "j5_a_happy_new_year", "c8_hello", "j1_kawaii", "j2_hai_cheese", "j3_omedetou",
+  "f1_je_taime", "f2_merci", "f3_meilleurs_voeux", "f4_bon_anniversaire", "f5_bravo",
+  "d1_ich_liebe_dich", "d2_danke_schoen", "d3_ein_frohes_fest", "d4_alles_gute", "d5_viele_gruesse",
+  "es1_te_amo", "es2_muchas_gracias", "es3_feliz_navidad", "es4_feliz_cumpleanos", "es5_felicidades",
+];
+const WIRE_CROP_ASPECTS = [
+  "Free", "Original", "1:1", "5:4", "4:3", "7:5", "3:2", "16:9", "1.85:1", "2.39:1",
+  "120 · 6×6 (square)", "120 · 6×4.5", "120 · 6×7",
+  "Super 35 · ANSI 24.9×18.7 mm", "Super 16 · ARRI 12.35×7.5 mm", "Super 8 · camera 5.79×4.01 mm",
+  "70 mm · 5-perf presentation 2.20:1", "IMAX 15/70 · presentation 1.43:1",
+  "135 · Panorama 36×13 mm", "14:11", "A4",
+];
 
-// The app's own names for the profiles. Ids not listed here are shown as "—".
-const stocks = {"fujifilm_c200":"F·C200","fujifilm_crystal_archive_typeii":"F·CA II","fujifilm_pro_400h":"F·400H","fujifilm_provia_100f":"F·RDP III","fujifilm_velvia_100":"F·RVP100","fujifilm_xtra_400":"F·X400","kodak_2383":"K·2383","kodak_2393":"K·2393","kodak_ektachrome_100":"K·E100","kodak_ektacolor_edge":"K·EE","kodak_ektar_100":"K·EK100","kodak_endura_premier":"K·EP","kodak_gold_200":"K·G200","kodak_kodachrome_64":"K·K64","kodak_portra_160":"K·P160","kodak_portra_400":"K·P400","kodak_portra_800":"K·P800","kodak_portra_800_push1":"K·P800 +1","kodak_portra_800_push2":"K·P800 +2","kodak_portra_endura":"K·PE","kodak_supra_endura":"K·SE","kodak_ultra_endura":"K·UE","kodak_ultramax_400":"K·U400","kodak_verita_200d":"K·5206 200D","kodak_vision3_200t":"K·5213 200T","kodak_vision3_250d":"K·5207 250D","kodak_vision3_500t":"K·5219 500T","kodak_vision3_50d":"K·5203 50D"};
-const papers = { asImage: text.asImage, fourBySix: "4 × 6", fiveBySeven: "5 × 7", eightByTen: "8 × 10" };
-
-function fail(reason) {
-  document.getElementById("reason").textContent = reason;
-  document.getElementById("problem").hidden = false;
+function utf8Decode(bytes) {
+  if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  let esc = "";
+  for (let i = 0; i < bytes.length; i++) esc += "%" + bytes[i].toString(16).padStart(2, "0");
+  return decodeURIComponent(esc);
 }
-const signed = (value, digits = 2) => (value > 0 ? "+" : "") + Number(value.toFixed(digits));
-/// One part of the formula. A part with nothing this page can name still says it is included.
-function rows(title, pairs) {
-  pairs = pairs.filter(Boolean);
-  if (!pairs.length) pairs = [[title, text.included]];
-  const heading = document.createElement("h2");
-  heading.textContent = title;
-  const list = document.createElement("dl");
-  for (const [label, value] of pairs) {
-    const row = document.createElement("div"), term = document.createElement("dt"), detail = document.createElement("dd");
-    term.textContent = label;
-    detail.textContent = value;
-    row.append(term, detail);
-    list.append(row);
+
+function decodeBase36(text) {
+  const tailMap = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 8: 5, 10: 6 };
+  const lastBytes = tailMap[text.length % 11];
+  if (lastBytes === undefined) throw new Error("BAD_BASE36");
+  const out = new Uint8Array(Math.floor(text.length / 11) * 7 + lastBytes);
+  let outPos = 0;
+  for (let i = 0; i < text.length; ) {
+    const rem = text.length - i;
+    const charCount = rem >= 11 ? 11 : rem;
+    const byteCount = charCount === 11 ? 7 : lastBytes;
+    let v = 0n;
+    for (let j = 0; j < charCount; j++) {
+      const code = text.charCodeAt(i + j);
+      let d;
+      if (code >= 48 && code <= 57) d = BigInt(code - 48);
+      else if (code >= 65 && code <= 90) d = BigInt(code - 55);
+      else if (code >= 97 && code <= 122) d = BigInt(code - 87);
+      else throw new Error("BAD_BASE36");
+      v = v * 36n + d;
+    }
+    if (v >= (1n << BigInt(byteCount * 8))) throw new Error("BAD_BASE36");
+    for (let shift = (byteCount - 1) * 8; shift >= 0; shift -= 8) {
+      out[outPos++] = Number((v >> BigInt(shift)) & 0xffn);
+    }
+    i += charCount;
   }
-  document.getElementById("process").append(heading, list);
+  return out;
 }
 
-async function show() {
-  const fragment = location.hash.slice(1);
-  if (!fragment) return fail(text.none);
-  if (!fragment.startsWith("1.")) return fail(/^\d+\./.test(fragment) ? text.newer : text.none);
-  if (!("DecompressionStream" in window)) return fail(text.old);
-  let file;
-  try {
-    const packed = Uint8Array.from(atob(fragment.slice(2).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    file = JSON.parse(await new Response(stream).text());
-  } catch { return fail(text.broken); }
-  if (!file || typeof file.name !== "string" || typeof file.recipe !== "object" || typeof file.parts !== "object") return fail(text.broken);
-  if (typeof file.format === "number" && file.format > 1) return fail(text.newer);
+function bytesToHex(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
 
-  const recipe = file.recipe || {}, parts = file.parts || {};
-  const name = file.name.trim().slice(0, 80) || "Formula";
-  document.title = name + " · SpektraCam";
-  document.getElementById("name").textContent = name;
-  if (typeof file.note === "string" && file.note.trim()) {
-    const note = document.getElementById("note");
-    note.textContent = file.note.trim().slice(0, 400);
-    note.hidden = false;
+function uuidFromBytes(bytes, lowercase) {
+  const h = bytesToHex(bytes);
+  const s = lowercase ? h : h.toUpperCase();
+  return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
+}
+
+function makeReader(bytes) {
+  let pos = 0;
+  const f64Buf = new ArrayBuffer(8);
+  const f64View = new DataView(f64Buf);
+  const r = {
+    remaining: () => bytes.length - pos,
+    u8() {
+      if (pos >= bytes.length) throw new Error("EOF");
+      return bytes[pos++];
+    },
+    slice(n) {
+      if (n < 0 || pos + n > bytes.length) throw new Error("EOF");
+      const sub = bytes.subarray(pos, pos + n);
+      pos += n;
+      return sub;
+    },
+    uvarintBig() {
+      let result = 0n;
+      let shift = 0n;
+      for (let k = 0; k < 10; k++) {
+        const b = r.u8();
+        if (shift === 63n && b > 1) throw new Error("OVERFLOW");
+        result |= BigInt(b & 0x7f) << shift;
+        if ((b & 0x80) === 0) return result;
+        shift += 7n;
+      }
+      throw new Error("OVERFLOW");
+    },
+    uvarint() { return Number(r.uvarintBig()); },
+    svarintBig() {
+      const zz = r.uvarintBig();
+      return (zz >> 1n) ^ -(zz & 1n);
+    },
+    svarint() { return Number(r.svarintBig()); },
+    str() {
+      const n = r.uvarint();
+      return utf8Decode(r.slice(n));
+    },
+    num() {
+      const b0 = r.u8();
+      const code = b0 & 0x07;
+      if (code <= 4) {
+        let zz = BigInt((b0 >> 3) & 0x0f);
+        if ((b0 & 0x80) !== 0) zz |= r.uvarintBig() << 4n;
+        const i = (zz >> 1n) ^ -(zz & 1n);
+        const literal = code === 0 ? i.toString() : `${i.toString()}e-${code}`;
+        const v = Number(literal);
+        if (!Number.isFinite(v)) throw new Error("BAD_NUM");
+        return v;
+      }
+      if (code === 5) {
+        const meta = r.u8();
+        const s = meta & 0x07;
+        const ulp = BigInt((meta >> 3) - 8);
+        if (s < 1 || s > 4 || ulp < -8n || ulp > 8n) throw new Error("BAD_NUM");
+        const i = r.svarintBig();
+        const cand = Number(`${i.toString()}e-${s}`);
+        f64View.setFloat64(0, cand, true);
+        const rawBits = f64View.getBigUint64(0, true);
+        const nextBits = BigInt.asUintN(64, rawBits + ulp);
+        f64View.setBigUint64(0, nextBits, true);
+        const v = f64View.getFloat64(0, true);
+        if (!Number.isFinite(v)) throw new Error("BAD_NUM");
+        return v;
+      }
+      if (code === 6) {
+        const raw = r.slice(8);
+        for (let i = 0; i < 8; i++) f64View.setUint8(i, raw[i]);
+        const v = f64View.getFloat64(0, true);
+        if (!Number.isFinite(v)) throw new Error("BAD_NUM");
+        return v;
+      }
+      throw new Error("BAD_NUM");
+    },
+  };
+  return r;
+}
+
+function readStockRef(r, table) {
+  const idx = r.u8();
+  if (idx === 0xff) return r.str();
+  return idx < table.length ? table[idx] : `unknown_${idx}`;
+}
+
+function readLUTSlotRef(r, lutIDs) {
+  const idx = r.u8();
+  if (idx === 0xff) return r.str();
+  const zero = idx - 1;
+  if (zero < 0 || zero >= lutIDs.length) throw new Error("BAD_LUT_REF");
+  return lutIDs[zero];
+}
+
+function decodePrintLayout(r) {
+  const present = r.u8();
+  const packed = r.u8();
+  const paperIdx = packed & 0x0f;
+  const orientIdx = (packed >> 4) & 0x03;
+  const fillVal = (packed & 64) !== 0;
+  const handSetVal = (packed & 128) !== 0;
+  const out = {};
+  if (present & 1) out.paper = paperIdx < WIRE_PAPERS.length ? WIRE_PAPERS[paperIdx] : `unknown_${paperIdx}`;
+  if (present & 2) out.orientation = orientIdx < WIRE_ORIENTATIONS.length ? WIRE_ORIENTATIONS[orientIdx] : `unknown_${orientIdx}`;
+  if (present & 64) {
+    const bIdx = r.u8();
+    out.blade = bIdx < WIRE_BLADES.length ? WIRE_BLADES[bIdx] : `unknown_${bIdx}`;
   }
-  const tone = recipe.tone || {}, source = recipe.source || {}, look = recipe.look || {}, flags = recipe.flags || {};
-  if ("look" in parts) {
-    const contrastValue = typeof tone.contrast === "number" && tone.contrast !== 1
-      ? ((tone.algorithm ?? 5) >= 5 ? signed((tone.contrast - 1) / 0.07, 1) : String(Number(tone.contrast.toFixed(2))))
-      : null;
-    if (look.enabled === false) {
-      rows(text.look, [
-        [text.look, text.original],
-        contrastValue && [text.contrast, contrastValue],
-        tone.monochrome === true && [text.bw, text.on],
-      ]);
-    } else {
-      const lut = look.mode === "lut";
-      const names = lut ? [look.first, look.second].filter(slot => slot && slot.id && (slot.mix ?? 1) > 0)
-        .map(slot => ((file.luts || []).find(entry => entry.id === slot.id) || {}).name || "LUT") : [];
-      rows(text.look, [
-        !lut && [text.film, stocks[recipe.filmID] || "—"],
-        !lut && [text.print, recipe.scanFilm ? text.scan : stocks[recipe.printID] || "—"],
-        lut && [text.lut, names.join(" · ") || "—"],
-        contrastValue && [text.contrast, contrastValue],
-        tone.monochrome === true && [text.bw, text.on],
-        [text.grain, flags["film_render.grain.active"] === false ? text.off : text.on],
-        [text.halation, flags["film_render.halation.active"] === false ? text.off : text.on],
-      ]);
+  if (present & 4) out.margin = r.num();
+  if (present & 8) out.fill = fillVal;
+  if (present & 16) out.handSet = handSetVal;
+  if (present & 32) out.easelSeed = r.uvarint();
+  return out;
+}
+
+function decodeDistress(r) {
+  const present = r.uvarint();
+  const boolValues = (present & ((1 << 8) | (1 << 20))) !== 0 ? r.u8() : 0;
+  const out = {};
+  if (present & (1 << 0)) out.revision = r.svarint();
+  if (present & (1 << 1)) out.seed = r.uvarint();
+  if (present & (1 << 8)) out.enlargerPrint = (boolValues & 1) !== 0;
+  if (present & (1 << 11)) {
+    const i = r.u8();
+    out.leakKind = i < WIRE_LEAK_KINDS.length ? WIRE_LEAK_KINDS[i] : `unknown_${i}`;
+  }
+  if (present & (1 << 12)) {
+    const i = r.u8();
+    out.leakShape = i < WIRE_LEAK_SHAPES.length ? WIRE_LEAK_SHAPES[i] : `unknown_${i}`;
+  }
+  if (present & (1 << 20)) out.scratchesInImage = (boolValues & 2) !== 0;
+  const scalarOrder = [
+    ["amount", 1 << 2], ["tilt", 1 << 3], ["bulge", 1 << 4], ["holeVariation", 1 << 5],
+    ["carrierRoughness", 1 << 6], ["carrierReflection", 1 << 7], ["edgeFog", 1 << 9],
+    ["leak", 1 << 10], ["leakSize", 1 << 13], ["burnCoverage", 1 << 14], ["leakPosition", 1 << 15],
+    ["burnTexture", 1 << 16], ["warmth", 1 << 17], ["dust", 1 << 18], ["scratches", 1 << 19],
+  ];
+  for (const [key, bit] of scalarOrder) {
+    if (present & bit) out[key] = r.num();
+  }
+  return out;
+}
+
+function decodeFilmEdgeLayout(r) {
+  const present = r.uvarint();
+  const boolValues = (present & ((1 << 2) | (1 << 4))) !== 0 ? r.u8() : 0;
+  const out = {};
+  if (present & (1 << 0)) { const i = r.u8(); out.format = i < WIRE_EDGE_FORMATS.length ? WIRE_EDGE_FORMATS[i] : `unknown_${i}`; }
+  if (present & (1 << 1)) { const i = r.u8(); out.frame35 = i < WIRE_FRAMES35.length ? WIRE_FRAMES35[i] : `unknown_${i}`; }
+  if (present & (1 << 2)) out.panoramaCropped = (boolValues & 1) !== 0;
+  if (present & (1 << 3)) out.apertureScale = r.num();
+  if (present & (1 << 4)) out.cinePerforations = (boolValues & 2) !== 0;
+  if (present & (1 << 5)) { const i = r.u8(); out.sourcePerforations = i < WIRE_SOURCE_PERFORATIONS.length ? WIRE_SOURCE_PERFORATIONS[i] : `unknown_${i}`; }
+  if (present & (1 << 6)) { const i = r.u8(); out.rollFrame = i < WIRE_ROLL_FRAMES.length ? WIRE_ROLL_FRAMES[i] : `unknown_${i}`; }
+  if (present & (1 << 7)) { const i = r.u8(); out.rollGate = i < WIRE_ROLL_GATES.length ? WIRE_ROLL_GATES[i] : `unknown_${i}`; }
+  if (present & (1 << 8)) {
+    const gateMask = r.u8();
+    const gate = {};
+    const order = ["softness", "wear", "holderBlur", "holderDetail", "tilt", "bulge"];
+    for (let bit = 0; bit < order.length; bit++) {
+      if (gateMask & (1 << bit)) gate[order[bit]] = r.num();
+    }
+    out.gate = gate;
+  }
+  if (present & (1 << 9)) {
+    const len = r.uvarint();
+    out.distress = decodeDistress(makeReader(r.slice(len)));
+  }
+  if (present & (1 << 10)) out.printZoom = r.num();
+  if (present & (1 << 11)) out.scanZoom = r.num();
+  return out;
+}
+
+function decodeDateBack(r) {
+  const present = r.uvarint();
+  const boolValues = (present & ((1 << 0) | (1 << 4) | (1 << 9) | (1 << 12))) !== 0 ? r.u8() : 0;
+  const out = {};
+  if (present & (1 << 0)) out.enabled = (boolValues & 1) !== 0;
+  if (present & (1 << 1)) { const i = r.u8(); out.style = i < WIRE_DATE_STYLES.length ? WIRE_DATE_STYLES[i] : `unknown_${i}`; }
+  if (present & (1 << 2)) { const i = r.u8(); out.content = i < WIRE_DATE_CONTENTS.length ? WIRE_DATE_CONTENTS[i] : `unknown_${i}`; }
+  if (present & (1 << 3)) { const i = r.u8(); out.autoboyPhrase = i < WIRE_AUTOBOY_PHRASES.length ? WIRE_AUTOBOY_PHRASES[i] : `unknown_${i}`; }
+  if (present & (1 << 4)) out.dualDateAndCaption = (boolValues & 2) !== 0;
+  if (present & (1 << 5)) { const i = r.u8(); out.dualArrangement = i < WIRE_DUAL_ARRANGEMENTS.length ? WIRE_DUAL_ARRANGEMENTS[i] : `unknown_${i}`; }
+  if (present & (1 << 6)) { const i = r.u8(); out.ledTone = i < WIRE_LED_TONES.length ? WIRE_LED_TONES[i] : `unknown_${i}`; }
+  if (present & (1 << 7)) out.intensity = r.num();
+  if (present & (1 << 8)) out.scale = r.num();
+  if (present & (1 << 9)) out.cameraFixedVerticalRotation = (boolValues & 4) !== 0;
+  if (present & (1 << 10)) { const i = r.u8(); out.corner = i < WIRE_CORNERS.length ? WIRE_CORNERS[i] : `unknown_${i}`; }
+  if (present & (1 << 12)) out.randomPhrase = (boolValues & 8) !== 0;
+  if (present & (1 << 13)) { const i = r.u8(); out.verticalHold = i < WIRE_VERTICAL_HOLDS.length ? WIRE_VERTICAL_HOLDS[i] : `unknown_${i}`; }
+  if (present & (1 << 11)) out.overrideDate = r.str();
+  return out;
+}
+
+function unpackV2(bytes) {
+  const r = makeReader(bytes);
+  const subVer = r.u8();
+  if (subVer > WIRE_SUBVERSION) throw new Error("NEWER");
+  if (subVer !== WIRE_SUBVERSION) throw new Error("BAD_VER");
+
+  const headerFlags = r.u8();
+  const formatVal = (headerFlags & 1) ? r.svarint() : 1;
+  let createdVal;
+  if (headerFlags & 2) {
+    const secs = TIMESTAMP_EPOCH + r.svarint();
+    createdVal = new Date(secs * 1000).toISOString().replace(".000Z", "Z");
+  }
+  if (headerFlags & 4) {
+    const s = r.str();
+    createdVal = s === "" ? undefined : s;
+  }
+  const noteVal = (headerFlags & 8) ? r.str() : "";
+  const lutsList = [];
+  const lutIDs = [];
+  if (headerFlags & 16) {
+    const count = r.uvarint();
+    if (count > 64) throw new Error("TOO_MANY_LUTS");
+    for (let i = 0; i < count; i++) {
+      const idHex = bytesToHex(r.slice(32));
+      const lutName = r.str();
+      const lutSize = r.uvarint();
+      lutIDs.push(idHex);
+      lutsList.push({ id: idHex, name: lutName, size: lutSize });
     }
   }
-  if ("exposure" in parts) {
-    rows(text.exposure, [
-      typeof tone.exposureEV === "number" && tone.exposureEV !== 0 && [text.ev, signed(tone.exposureEV) + " EV"],
-      typeof source.warmth === "number" && source.warmth !== 0 && [text.warmth, signed(source.warmth, 0)],
-      typeof source.tint === "number" && source.tint !== 0 && [text.tint, signed(source.tint, 0)],
-    ]);
+  const recipeVersion = (headerFlags & 32) ? r.svarint() : 5;
+  let upstreamRev = DEFAULT_UPSTREAM_REVISION;
+  if (headerFlags & 64) {
+    const s = r.str();
+    upstreamRev = s === "" ? undefined : s;
   }
-  if ("darkroom" in parts) {
-    const layout = recipe.printLayout, edge = recipe.filmEdgeLayout;
-    const edgeLabel = edge && (edge.format === "roll120" ? "120"
-      : edge.sourcePerforations === "stillKS" ? text.still35
-      : (edge.sourcePerforations === "cineBH" || edge.cinePerforations) ? text.cine35
-      : "35 mm");
-    rows(text.darkroom, [
-      edge && [text.edge, edgeLabel],
-      layout && [text.paper, papers[layout.paper] || "—"],
-    ]);
+  const idLowercase = (headerFlags & 128) !== 0;
+
+  const idString = uuidFromBytes(r.slice(16), idLowercase);
+  const name = r.str();
+
+  const partsMask = r.u8();
+  const partsDict = {};
+  if (partsMask & 1) partsDict.look = (partsMask & 8) ? 2 : r.svarint();
+  if (partsMask & 2) partsDict.exposure = (partsMask & 16) ? 2 : r.svarint();
+  if (partsMask & 4) partsDict.darkroom = (partsMask & 32) ? 1 : r.svarint();
+  if (partsMask & 64) {
+    const count = r.uvarint();
+    if (count > 64) throw new Error("TOO_MANY_PARTS");
+    for (let i = 0; i < count; i++) {
+      const k = r.str();
+      partsDict[k] = r.svarint();
+    }
   }
-  document.getElementById("open").href = "spektracam://f#" + fragment;
-  document.getElementById("save").addEventListener("click", () => {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
-    link.download = name.replace(/[\/:\\]/g, "-") + ".rnformula";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
-  document.getElementById("formula").hidden = false;
+
+  const firstSlot = { mix: 1 };
+  const secondSlot = { mix: 0 };
+  const lookDict = { enabled: true, first: firstSlot, mode: "spektrafilm", second: secondSlot };
+  const toneDict = { algorithm: 5, contrast: 1, exposureEV: 0, highlights: 0, monochrome: false, pivot: 0.35, shadows: 0 };
+  const sourceDict = { exposureEV: 0, saturation: 1, tint: 0, warmth: 0 };
+  const numbersDict = {};
+  const flagsDict = {};
+  const choicesDict = {};
+  const recipeDict = {
+    choices: choicesDict,
+    filmID: "kodak_portra_400",
+    flags: flagsDict,
+    look: lookDict,
+    mix: 1,
+    monochromeGrain: false,
+    numbers: numbersDict,
+    printID: "kodak_portra_endura",
+    scanFilm: false,
+    source: sourceDict,
+    tone: toneDict,
+    version: recipeVersion,
+  };
+  if (upstreamRev !== undefined) recipeDict.upstreamRevision = upstreamRev;
+
+  const rootDict = {
+    format: formatVal,
+    id: idString,
+    luts: lutsList,
+    name,
+    note: noteVal,
+    parts: partsDict,
+  };
+  if (createdVal !== undefined) rootDict.created = createdVal;
+
+  const omittedKeys = [];
+  let topPassthrough = null;
+  let recipePassthrough = null;
+
+  while (r.remaining() > 0) {
+    const tag = r.uvarint();
+    const len = r.uvarint();
+    const payload = r.slice(len);
+    const sr = makeReader(payload);
+
+    if (tag === 1) {
+      const flags = sr.uvarint();
+      if (flags & 1) lookDict.enabled = false;
+      if (flags & 2) lookDict.mode = "lut";
+      if (flags & 4) recipeDict.scanFilm = true;
+      if (flags & 8) recipeDict.monochromeGrain = true;
+      if (flags & 16) recipeDict.mix = sr.num();
+      if (flags & 32) recipeDict.filmID = readStockRef(sr, WIRE_FILMS);
+      if (flags & 64) recipeDict.printID = readStockRef(sr, WIRE_PRINTS);
+      if (flags & 128) firstSlot.id = readLUTSlotRef(sr, lutIDs);
+      if (flags & 256) firstSlot.mix = sr.num();
+      if (flags & 512) secondSlot.id = readLUTSlotRef(sr, lutIDs);
+      if (flags & 1024) secondSlot.mix = sr.num();
+      if (flags & 2048) lookDict.effectsStockID = readStockRef(sr, WIRE_FILMS);
+    } else if (tag === 2) {
+      const mask = sr.uvarint();
+      if (mask & 1) toneDict.algorithm = sr.svarint();
+      if (mask & 2) toneDict.exposureEV = sr.num();
+      if (mask & 4) toneDict.contrast = sr.num();
+      if (mask & 8) toneDict.pivot = sr.num();
+      if (mask & 16) toneDict.shadows = sr.num();
+      if (mask & 32) toneDict.highlights = sr.num();
+      if (mask & 64) toneDict.monochrome = true;
+      if (mask & 128) sourceDict.exposureEV = sr.num();
+      if (mask & 256) sourceDict.warmth = sr.num();
+      if (mask & 512) sourceDict.tint = sr.num();
+      if (mask & 1024) sourceDict.saturation = sr.num();
+      if (mask & 2048) recipeDict.temperature = sr.num();
+    } else if (tag === 3) {
+      const subMask = sr.u8();
+      if (subMask & 1) {
+        const count = sr.uvarint();
+        let prev = 0;
+        for (let i = 0; i < count; i++) {
+          const idx = prev + sr.uvarint();
+          prev = idx;
+          const val = sr.num();
+          if (idx >= 0 && idx < WIRE_PARAMS.length) numbersDict[WIRE_PARAMS[idx]] = val;
+        }
+      }
+      if (subMask & 2) {
+        const count = sr.uvarint();
+        for (let i = 0; i < count; i++) numbersDict[sr.str()] = sr.num();
+      }
+      if (subMask & 4) {
+        const count = sr.uvarint();
+        for (let i = 0; i < count; i++) {
+          const packed = sr.uvarint();
+          const idx = Math.floor(packed / 2);
+          if (idx >= 0 && idx < WIRE_PARAMS.length) flagsDict[WIRE_PARAMS[idx]] = (packed & 1) !== 0;
+        }
+      }
+      if (subMask & 8) {
+        const count = sr.uvarint();
+        for (let i = 0; i < count; i++) flagsDict[sr.str()] = sr.u8() !== 0;
+      }
+      if (subMask & 16) {
+        const count = sr.uvarint();
+        for (let i = 0; i < count; i++) {
+          const idx = sr.uvarint();
+          const opt = sr.uvarint();
+          if (idx >= 0 && idx < WIRE_PARAMS.length) {
+            const key = WIRE_PARAMS[idx];
+            const opts = WIRE_CHOICES[key];
+            if (opts && opt >= 0 && opt < opts.length) choicesDict[key] = opts[opt];
+          }
+        }
+      }
+      if (subMask & 32) {
+        const count = sr.uvarint();
+        for (let i = 0; i < count; i++) choicesDict[sr.str()] = sr.str();
+      }
+    } else if (tag === 4) {
+      recipeDict.printLayout = decodePrintLayout(sr);
+    } else if (tag === 5) {
+      const b = sr.u8();
+      const mIdx = b & 1;
+      const tIdx = b >> 1;
+      recipeDict.filmEdgeSelection = {
+        manualType: tIdx < WIRE_EDGE_TYPES.length ? WIRE_EDGE_TYPES[tIdx] : `unknown_${tIdx}`,
+        mode: mIdx < WIRE_EDGE_MODES.length ? WIRE_EDGE_MODES[mIdx] : `unknown_${mIdx}`,
+      };
+    } else if (tag === 6) {
+      recipeDict.filmEdgeLayout = decodeFilmEdgeLayout(sr);
+    } else if (tag === 7) {
+      recipeDict.distress = decodeDistress(sr);
+    } else if (tag === 8) {
+      recipeDict.dateBack = decodeDateBack(sr);
+    } else if (tag === 9) {
+      const aIdx = sr.u8(), oIdx = sr.u8();
+      recipeDict.crop = {
+        aspect: aIdx < WIRE_CROP_ASPECTS.length ? WIRE_CROP_ASPECTS[aIdx] : `unknown_${aIdx}`,
+        normalizedRect: [[0, 0], [1, 1]],
+        orientation: oIdx < WIRE_ORIENTATIONS.length ? WIRE_ORIENTATIONS[oIdx] : `unknown_${oIdx}`,
+      };
+    } else if (tag === 125) {
+      const count = sr.uvarint();
+      for (let i = 0; i < count; i++) omittedKeys.push(sr.str());
+    } else if (tag === 126) {
+      topPassthrough = JSON.parse(utf8Decode(payload));
+    } else if (tag === 127) {
+      recipePassthrough = JSON.parse(utf8Decode(payload));
+    }
+  }
+
+  for (const item of omittedKeys) {
+    if (item.startsWith("root:")) delete rootDict[item.slice(5)];
+    else if (item.startsWith("recipe:")) delete recipeDict[item.slice(7)];
+    else if (item.startsWith("look:")) delete lookDict[item.slice(5)];
+    else if (item.startsWith("look.first:")) delete firstSlot[item.slice(11)];
+    else if (item.startsWith("look.second:")) delete secondSlot[item.slice(12)];
+    else if (item.startsWith("tone:")) delete toneDict[item.slice(5)];
+    else if (item.startsWith("source:")) delete sourceDict[item.slice(7)];
+  }
+  if (recipePassthrough) Object.assign(recipeDict, recipePassthrough);
+  rootDict.recipe = recipeDict;
+  if (topPassthrough) Object.assign(rootDict, topPassthrough);
+  return rootDict;
 }
-show();
-addEventListener("hashchange", () => location.reload());
+
+if (typeof document !== "undefined") {
+  const zh = (navigator.language || "").toLowerCase().startsWith("zh");
+  const text = zh ? {
+    kicker: "SpektraCam 配方", open: "在 SpektraCam 中打开", save: "下载配方文件",
+    private: "直接从此链接在本地解码。",
+    problemTitle: "这里没有配方", about: "是一款免费、开源的 iPhone 与 iPad 胶片模拟 App。",
+    none: "此链接不包含配方。", broken: "此链接不完整或已损坏。", newer: "此配方需要更新版本的 SpektraCam。",
+    old: "此浏览器无法读取配方。请在 SpektraCam 中打开链接。",
+    look: "个性化", frame: "画幅", exposure: "曝光", darkroom: "暗房", film: "胶片", print: "印相", scan: "直接扫描",
+    lut: "3D LUT", contrast: "反差曲线", grain: "颗粒", halation: "光晕", on: "开", off: "关", bw: "黑白", original: "原图",
+    ev: "曝光", filmEv: "胶片曝光", printEv: "印相曝光", yellow: "黄品平衡 (Y)", magenta: "洋红平衡 (M)",
+    temp: "色温", warmth: "冷暖", tint: "色调", paper: "相纸", edge: "胶片边缘", distress: "做旧", date: "日期",
+    included: "已包含", asImage: "随影像", still35: "35 mm 静态", cine35: "35 mm 电影",
+  } : {
+    none: "This link does not carry a formula.", broken: "This link is incomplete or damaged.",
+    newer: "This formula needs a newer version of SpektraCam.",
+    old: "This browser cannot read the formula. Open the link in SpektraCam instead.",
+    look: "Look", frame: "Frame", exposure: "Exposure", darkroom: "Darkroom", film: "Film", print: "Print", scan: "Direct scan",
+    lut: "3D LUT", contrast: "S-curve", grain: "Grain", halation: "Halation", on: "On", off: "Off", bw: "Black & White", original: "Original",
+    ev: "Exposure", filmEv: "Film exposure", printEv: "Print exposure", yellow: "Yellow balance", magenta: "Magenta balance",
+    temp: "Temperature", warmth: "Warmth", tint: "Tint", paper: "Paper", edge: "Film edge", distress: "Distress", date: "Date",
+    included: "Included", asImage: "As image", still35: "35 mm still", cine35: "35 mm cine",
+  };
+  if (zh) document.documentElement.lang = "zh-Hans";
+  for (const node of document.querySelectorAll("[data-t]")) if (text[node.dataset.t]) node.textContent = text[node.dataset.t];
+
+  // The app's own names for the profiles. Ids not listed here are shown as "—".
+  const stocks = {"fujifilm_c200":"F·C200","fujifilm_crystal_archive_typeii":"F·CA II","fujifilm_pro_400h":"F·400H","fujifilm_provia_100f":"F·RDP III","fujifilm_velvia_100":"F·RVP100","fujifilm_xtra_400":"F·X400","kodak_2383":"K·2383","kodak_2393":"K·2393","kodak_ektachrome_100":"K·E100","kodak_ektacolor_edge":"K·EE","kodak_ektar_100":"K·EK100","kodak_endura_premier":"K·EP","kodak_gold_200":"K·G200","kodak_kodachrome_64":"K·K64","kodak_portra_160":"K·P160","kodak_portra_400":"K·P400","kodak_portra_800":"K·P800","kodak_portra_800_push1":"K·P800 +1","kodak_portra_800_push2":"K·P800 +2","kodak_portra_endura":"K·PE","kodak_supra_endura":"K·SE","kodak_ultra_endura":"K·UE","kodak_ultramax_400":"K·U400","kodak_verita_200d":"K·5206 200D","kodak_vision3_200t":"K·5213 200T","kodak_vision3_250d":"K·5207 250D","kodak_vision3_500t":"K·5219 500T","kodak_vision3_50d":"K·5203 50D"};
+  const papers = {
+    asImage: text.asImage, fourBySix: "4 × 6", fiveBySeven: "5 × 7", eightByTen: "8 × 10",
+    square: "1 × 1", fourByFive: "4 × 5", elevenByFourteen: "11 × 14", a4: "A4",
+  };
+
+  function fail(reason) {
+    document.getElementById("reason").textContent = reason;
+    document.getElementById("problem").hidden = false;
+  }
+  const signed = (value, digits = 2) => (value > 0 ? "+" : "") + Number(value.toFixed(digits));
+  /// One part of the formula. A part with nothing this page can name still says it is included.
+  function rows(title, pairs) {
+    pairs = pairs.filter(Boolean);
+    if (!pairs.length) pairs = [[title, text.included]];
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    const list = document.createElement("dl");
+    for (const [label, value] of pairs) {
+      const row = document.createElement("div"), term = document.createElement("dt"), detail = document.createElement("dd");
+      term.textContent = label;
+      detail.textContent = value;
+      row.append(term, detail);
+      list.append(row);
+    }
+    document.getElementById("process").append(heading, list);
+  }
+
+  async function inflateRaw(packed) {
+    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  async function show() {
+    const fragment = location.hash.slice(1);
+    if (!fragment) return fail(text.none);
+    let file;
+    if (fragment.startsWith("2.")) {
+      try {
+        const wire = decodeBase36(fragment.slice(2));
+        if (!wire.length) return fail(text.broken);
+        const mode = wire[0];
+        let rawBytes;
+        if (mode === 0) {
+          rawBytes = wire.subarray(1);
+        } else if (mode === 1) {
+          if (!("DecompressionStream" in window)) return fail(text.old);
+          rawBytes = await inflateRaw(wire.subarray(1));
+        } else {
+          return fail(text.broken);
+        }
+        file = unpackV2(rawBytes);
+      } catch (err) {
+        return fail(err && err.message === "NEWER" ? text.newer : text.broken);
+      }
+    } else if (fragment.startsWith("1.")) {
+      if (!("DecompressionStream" in window)) return fail(text.old);
+      try {
+        const packed = Uint8Array.from(atob(fragment.slice(2).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+        const rawBytes = await inflateRaw(packed);
+        file = JSON.parse(utf8Decode(rawBytes));
+      } catch { return fail(text.broken); }
+    } else {
+      return fail(/^\d+\./.test(fragment) ? text.newer : text.none);
+    }
+    if (!file || typeof file.name !== "string" || typeof file.recipe !== "object" || typeof file.parts !== "object") return fail(text.broken);
+    if (typeof file.format === "number" && file.format > 1) return fail(text.newer);
+
+    const recipe = file.recipe || {}, parts = file.parts || {};
+    const name = file.name.trim().slice(0, 80) || "Formula";
+    document.title = name + " · SpektraCam";
+    document.getElementById("name").textContent = name;
+    if (typeof file.note === "string" && file.note.trim()) {
+      const note = document.getElementById("note");
+      note.textContent = file.note.trim().slice(0, 400);
+      note.hidden = false;
+    }
+    const tone = recipe.tone || {}, source = recipe.source || {}, look = recipe.look || {}, flags = recipe.flags || {}, numbers = recipe.numbers || {};
+    if ("look" in parts) {
+      const lookVer = typeof parts.look === "number" ? parts.look : 2;
+      const contrastValue = typeof tone.contrast === "number" && tone.contrast !== 1
+        ? ((tone.algorithm ?? 5) >= 5 ? signed((tone.contrast - 1) / 0.07, 1) : String(Number(tone.contrast.toFixed(2))))
+        : null;
+      const tintRow = lookVer >= 2 && typeof source.tint === "number" && source.tint !== 0 && [text.tint, signed(source.tint, 0)];
+      if (look.enabled === false) {
+        rows(text.look, [
+          [text.look, text.original],
+          contrastValue && [text.contrast, contrastValue],
+          tintRow,
+          tone.monochrome === true && [text.bw, text.on],
+        ]);
+      } else {
+        const lut = look.mode === "lut";
+        const names = lut ? [look.first, look.second].filter(slot => slot && slot.id && (slot.mix ?? 1) > 0)
+          .map(slot => ((file.luts || []).find(entry => entry.id === slot.id) || {}).name || "LUT") : [];
+        const filmEV = !lut && lookVer >= 2 && typeof numbers["camera.exposure_compensation_ev"] === "number"
+          ? [text.filmEv, signed(numbers["camera.exposure_compensation_ev"]) + " EV"] : null;
+        const printEV = !lut && !recipe.scanFilm && lookVer >= 2 && typeof numbers["enlarger.print_exposure"] === "number" && numbers["enlarger.print_exposure"] > 0
+          ? [text.printEv, signed(Math.log2(numbers["enlarger.print_exposure"])) + " EV"] : null;
+        const yShift = !lut && !recipe.scanFilm && lookVer >= 2 && typeof numbers["enlarger.y_filter_shift"] === "number"
+          ? [text.yellow, signed(numbers["enlarger.y_filter_shift"], 1) + " CC"] : null;
+        const mShift = !lut && !recipe.scanFilm && lookVer >= 2 && typeof numbers["enlarger.m_filter_shift"] === "number"
+          ? [text.magenta, signed(numbers["enlarger.m_filter_shift"], 1) + " CC"] : null;
+        rows(text.look, [
+          !lut && [text.film, stocks[recipe.filmID] || "—"],
+          !lut && [text.print, recipe.scanFilm ? text.scan : stocks[recipe.printID] || "—"],
+          lut && [text.lut, names.join(" · ") || "—"],
+          filmEV, printEV, yShift, mShift,
+          contrastValue && [text.contrast, contrastValue],
+          tintRow,
+          tone.monochrome === true && [text.bw, text.on],
+          [text.grain, flags["film_render.grain.active"] === false ? text.off : text.on],
+          [text.halation, flags["film_render.halation.active"] === false ? text.off : text.on],
+        ]);
+      }
+    }
+    if ("frame" in parts) {
+      const aspect = recipe.crop && typeof recipe.crop.aspect === "string" ? recipe.crop.aspect : null;
+      rows(text.frame, [
+        aspect && aspect !== "Original" && aspect !== "Free" && [text.frame, aspect],
+      ]);
+    }
+    if ("exposure" in parts) {
+      const expVer = typeof parts.exposure === "number" ? parts.exposure : 2;
+      rows(text.exposure, [
+        typeof tone.exposureEV === "number" && tone.exposureEV !== 0 && [text.ev, signed(tone.exposureEV) + " EV"],
+        typeof recipe.temperature === "number" && [text.temp, Math.round(recipe.temperature) + " K"],
+        typeof source.warmth === "number" && source.warmth !== 0 && [text.warmth, signed(source.warmth, 0)],
+        expVer === 1 && typeof source.tint === "number" && source.tint !== 0 && [text.tint, signed(source.tint, 0)],
+      ]);
+    }
+    if ("darkroom" in parts) {
+      const layout = recipe.printLayout, edge = recipe.filmEdgeLayout, db = recipe.dateBack;
+      const edgeLabel = edge && (edge.format === "roll120" ? "120"
+        : edge.sourcePerforations === "stillKS" ? text.still35
+        : (edge.sourcePerforations === "cineBH" || edge.cinePerforations) ? text.cine35
+        : "35 mm");
+      const distressObj = (edge && edge.distress) || recipe.distress;
+      const hasDistress = distressObj && ((distressObj.dust || 0) > 0 || (distressObj.scratches || 0) > 0 || (distressObj.leak || 0) > 0);
+      rows(text.darkroom, [
+        edge && [text.edge, edgeLabel],
+        layout && [text.paper, papers[layout.paper] || "—"],
+        hasDistress && [text.distress, text.on],
+        db && db.enabled === true && [text.date, text.on],
+      ]);
+    }
+    document.getElementById("open").href = "spektracam://f#" + fragment;
+    document.getElementById("save").addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+      link.download = name.replace(/[\/:\\]/g, "-") + ".rnformula";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    document.getElementById("formula").hidden = false;
+  }
+  show();
+  addEventListener("hashchange", () => location.reload());
+}
 </script>
 </body>
 </html>

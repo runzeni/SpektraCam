@@ -1,5 +1,3 @@
-import CoreLocation
-import MapKit
 import SwiftUI
 
 /// Browse the album without loading full-resolution data for each thumbnail.
@@ -20,6 +18,8 @@ struct PhotoDetailView: View {
         return result
     }
     @State private var histogram = PhotoHistogram.empty
+    @State private var originalHistogram = PhotoHistogram.empty
+    @State private var showOriginal = false
     @State private var image: UIImage?
     @State private var imageIdentity: String?
     @State private var rawTemperature: Double?
@@ -29,7 +29,8 @@ struct PhotoDetailView: View {
     @State private var layout = WorkspaceLayout.stacked
     @State private var viewportSize = CGSize(width: 393, height: 800)
     @State private var systemVerticalBar = false
-    @State private var confirmDelete = false
+    @State private var infoExpanded = false
+    @State private var navBarMargin: CGFloat? = nil
     @State private var showPasteLook = false
     @State private var showSaveFormula = false
     @State private var formulaImporter = FormulaImportController()
@@ -41,18 +42,19 @@ struct PhotoDetailView: View {
     }
     private var photo: LibraryPhoto? { library.photo(selectedID) }
     private var photos: [LibraryPhoto] { library.filteredPhotos(filter, sortOrder: sortOrder) }
-    private var viewerBottomInset: CGFloat { 12 }
-    private var deleteMessage: String {
-        library.applePhotosIDs.contains(selectedID)
-            ? String(
-                localized: "photo.delete_message",
-                defaultValue: "Moves the app copy to Recently Deleted for 30 days. Apple Photos original stays.")
-            : String(
-                localized: "photo.delete_app_only_message",
-                defaultValue: "Moves the photo to Recently Deleted for 30 days.")
+    private var viewerBottomInset: CGFloat { photos.isEmpty ? 12 : 76 }
+    private var viewerZoomedBottomInset: CGFloat {
+        (layout == .sideBySide && !systemVerticalBar) ? 76 : 128
     }
+    private var isShowingOriginal: Bool { showOriginal && photo?.hasEdits == true }
     private var usesPortraitReference: Bool {
         layout == .stacked && !systemVerticalBar
+    }
+    private var outerMargin: CGFloat {
+        if let navBarMargin { return navBarMargin }
+        return WorkspaceGrid.defaultOuterMargin(
+            width: viewportSize.width, systemVerticalBar: systemVerticalBar,
+            isPad: UIDevice.current.userInterfaceIdiom == .pad)
     }
 
     init(
@@ -72,30 +74,43 @@ struct PhotoDetailView: View {
         ZStack {
             AlbumPager(
                 photos: photos, images: library.images, selection: $selectedID,
-                bottomInset: viewerBottomInset, usePortraitReference: usesPortraitReference)
+                bottomInset: viewerBottomInset, zoomedBottomInset: viewerZoomedBottomInset,
+                usePortraitReference: usesPortraitReference,
+                showOriginal: isShowingOriginal)
             if working { ProgressView().padding().background(.regularMaterial, in: .capsule) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PhotoTheme.canvas)
-        .safeAreaInset(edge: .bottom, spacing: 6) {
-            VStack(spacing: 6) {
-                if library.pasteUndo?.contains(selectedID) == true {
-                    Button {
-                        undoPaste()
-                    } label: {
-                        Label(
-                            String(localized: "editor.undo", defaultValue: "Undo"),
-                            systemImage: "arrow.uturn.backward")
-                    }
-                    .capsuleActionButton()
-                    .disabled(working)
-                    .accessibilityIdentifier("photo.look.undo")
-                }
-                PhotoFilmstrip(photos: photos, images: library.images, selection: $selectedID)
-                    .disabled(working)
+        .onNavigationBarMargin { navBarMargin = $0 }
+        .overlay(alignment: .topLeading) {
+            if library.pasteUndo?.contains(selectedID) == true && !infoExpanded {
+                undoPasteButton
+                    .padding(
+                        .top,
+                        WorkspaceGrid.topOverlayOffset + PhotoInfoPanel.collapsedHeight
+                            + WorkspaceGrid.belowBubbleSpacing
+                    )
+                    .padding(.leading, outerMargin)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 4)
+        }
+        .overlay(alignment: .topTrailing) {
+            if photo?.hasEdits == true {
+                compareButton
+                    .padding(
+                        .top,
+                        WorkspaceGrid.topOverlayOffset + PhotoInfoPanel.collapsedHeight
+                            + WorkspaceGrid.belowBubbleSpacing
+                    )
+                    .padding(.trailing, outerMargin)
+                    .opacity(infoExpanded ? 0 : 1)
+                    .allowsHitTesting(!infoExpanded)
+                    .accessibilityHidden(infoExpanded)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            viewerBottomDock
+                .padding(.horizontal, outerMargin)
+                .padding(.bottom, 4)
         }
         .onSystemVerticalBar { systemVerticalBar = $0 }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -110,7 +125,10 @@ struct PhotoDetailView: View {
                     formatLabel: photo.metadata.formatLabel)
                 PhotoInfoPanel(
                     title: titles.title, subtitle: titles.subtitle, metadata: displayMetadata,
-                    location: photo.locationName, histogram: histogram, identifier: "photo",
+                    location: photo.locationName,
+                    histogram: isShowingOriginal ? originalHistogram : histogram,
+                    identifier: "photo",
+                    onExpandedChange: { infoExpanded = $0 },
                     maxExpandedHeight: max(
                         200,
                         viewportSize.height - PhotoInfoPanel.collapsedHeight - 76
@@ -126,12 +144,15 @@ struct PhotoDetailView: View {
                         },
                         paste: { showPasteLook = true }, undo: undoPaste),
                     formulae: FormulaStrip(
-                        library: library, photo: photo, canSave: photo.hasEdits && !working,
+                        library: library, photo: photo,
+                        activeFormulaID: savedRecipe?.appliedFormula?.id,
+                        canSave: photo.hasEdits && !working,
                         canImport: !working, identifier: "photo", importer: $formulaImporter,
                         apply: applyFormula, save: { showSaveFormula = true })
                 )
-                .frame(maxWidth: layout == .sideBySide ? 680 : .infinity)
-                .padding(.horizontal, 12).padding(.top, 4)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, outerMargin)
+                .padding(.top, WorkspaceGrid.topOverlayOffset)
             }
         }
         .navigationTitle(String(localized: "photo.photo", defaultValue: "Photo"))
@@ -145,18 +166,19 @@ struct PhotoDetailView: View {
             viewerBottomBar
         }
         .formulaImportHost(library: library, controller: $formulaImporter)
-        .confirmationDialog(
-            String(localized: "photo.delete_confirm", defaultValue: "Delete Photo?"),
-            isPresented: $confirmDelete, titleVisibility: .visible
-        ) {
-            Button(
-                String(localized: "photo.delete_app_copy", defaultValue: "Delete App Copy"),
-                role: .destructive, action: deletePhoto)
-        } message: {
-            Text(deleteMessage)
-        }
         .task(id: "\(selectedID)-\(photo?.renderKey ?? "")-\(previewMaximum)") {
             await loadPreview()
+        }
+        .task(id: "\(selectedID)-\(isShowingOriginal)-\(previewMaximum)") {
+            guard isShowingOriginal, let photo else { return }
+            do {
+                let frame = try await library.images.image(photo.originalSnapshot, thumbnail: false)
+                try Task.checkCancellation()
+                let stats = await HistogramWorker.shared.make(frame, roi: nil)
+                if !Task.isCancelled { originalHistogram = stats }
+            } catch {
+                if !Task.isCancelled { originalHistogram = .empty }
+            }
         }
         .task(id: selectedID) {
             sourceLens = nil
@@ -164,14 +186,21 @@ struct PhotoDetailView: View {
                 let lens = await library.files.lensName(photo)
                 guard !Task.isCancelled, photo.id == selectedID else { return }
                 sourceLens = lens
+                library.resolveLocationIfNeeded(for: photo.id)
             }
-            await resolveLocation()
         }
         .onChange(of: selectedID) { _, _ in
-            confirmDelete = false
             image = nil
             histogram = .empty
+            originalHistogram = .empty
+            showOriginal = false
             rawTemperature = nil
+        }
+        .onChange(of: photo?.hasEdits) { _, hasEdits in
+            if hasEdits != true {
+                showOriginal = false
+                originalHistogram = .empty
+            }
         }
         .onDisappear {
             if !isPresentingEditor && export == nil {
@@ -233,6 +262,82 @@ struct PhotoDetailView: View {
             do { try await library.undoPaste() } catch { failure = error.localizedDescription }
         }
     }
+    private var compareTitle: String {
+        isShowingOriginal
+            ? String(localized: "editor.show_edited", defaultValue: "Show Edited")
+            : String(localized: "editor.show_original", defaultValue: "Show Original")
+    }
+    private var developCapsuleButton: some View {
+        Button {
+            prepareEditor(exporting: false)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "camera.filters")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(String(localized: "editor.develop", defaultValue: "Develop"))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(DevelopToolbarCapsuleButtonStyle())
+        .disabled(working)
+        .accessibilityLabel(String(localized: "editor.develop", defaultValue: "Develop"))
+        .accessibilityIdentifier("photo.develop")
+    }
+    private var compareButton: some View {
+        Button(compareTitle, systemImage: "square.on.square") {
+            showOriginal.toggle()
+            Haptics.selection()
+        }
+        .photoActionStyle(selected: isShowingOriginal)
+        .disabled(working)
+        .accessibilityAddTraits(isShowingOriginal ? .isSelected : [])
+        .accessibilityLabel(compareTitle)
+        .accessibilityIdentifier("photo.compare")
+    }
+    private var undoPasteButton: some View {
+        Button(action: undoPaste) {
+            Label(
+                String(localized: "editor.undo", defaultValue: "Undo"),
+                systemImage: "arrow.uturn.backward")
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .adaptiveGlassCapsule(interactive: true)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .disabled(working)
+        .accessibilityIdentifier("photo.look.undo")
+    }
+    @ViewBuilder private var viewerBottomDock: some View {
+        if layout == .sideBySide && !systemVerticalBar {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    Color.clear.frame(width: 132, height: 1).accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                    PhotoFilmstrip(photos: photos, images: library.images, selection: $selectedID)
+                        .disabled(working)
+                    Spacer(minLength: 0)
+                    developCapsuleButton
+                }
+                HStack(alignment: .center, spacing: 12) {
+                    Spacer(minLength: 0)
+                    PhotoFilmstrip(photos: photos, images: library.images, selection: $selectedID)
+                        .disabled(working)
+                    developCapsuleButton
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                developCapsuleButton
+                PhotoFilmstrip(photos: photos, images: library.images, selection: $selectedID)
+                    .disabled(working)
+            }
+        }
+    }
     @ToolbarContentBuilder private var viewerBottomBar: some ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
             Button(String(localized: "common.export", defaultValue: "Export"), systemImage: "square.and.arrow.up") {
@@ -257,22 +362,16 @@ struct PhotoDetailView: View {
             .accessibilityValue(starred ? "Starred" : "Not starred")
         }
         AdaptiveToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
-            Button(String(localized: "editor.develop", defaultValue: "Develop"), systemImage: "camera.filters") {
-                prepareEditor(exporting: false)
-            }
-            .tint(Color.accentColor).disabled(working).accessibilityIdentifier("photo.develop")
-        }
-        AdaptiveToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItemGroup(placement: .bottomBar) {
             PhotoRevertButton(
                 canRevert: !working && photo?.hasEdits == true,
                 action: revertPhoto
             )
-            Button(String(localized: "common.delete", defaultValue: "Delete"), systemImage: "trash", role: .destructive) {
-                confirmDelete = true
-            }
-            .disabled(working).accessibilityIdentifier("photo.delete")
+            PhotoDeleteButton(
+                canDelete: !working && photo != nil,
+                action: deletePhoto
+            )
+            .id(selectedID)
         }
     }
     private var savedRecipe: EditRecipe? {
@@ -328,6 +427,7 @@ struct PhotoDetailView: View {
     }
     private func prepareEditor(exporting: Bool) {
         guard !working, let photo else { return }
+        showOriginal = false
         do {
             let recipe = try library.recipe(photo.id)
             if exporting && recipe == nil {
@@ -374,45 +474,47 @@ struct PhotoDetailView: View {
             }
         } catch { failure = error.localizedDescription }
     }
-    private func resolveLocation() async {
-        guard let photo, photo.locationName == nil,
-            let latitude = photo.metadata.latitude, let longitude = photo.metadata.longitude
-        else { return }
-        let coordinate = CLLocation(latitude: latitude, longitude: longitude)
-        do {
-            if #available(iOS 26.0, *) {
-                guard let request = MKReverseGeocodingRequest(location: coordinate) else { return }
-                let items = try await withTaskCancellationHandler {
-                    try await request.mapItems
-                } onCancel: {
-                    request.cancel()
+}
+
+private struct DevelopToolbarCapsuleButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(
+                isEnabled ? AnyShapeStyle(.onAccent) : AnyShapeStyle(Color.secondary.opacity(0.42))
+            )
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            .modifier(DevelopCapsuleGlassModifier(isEnabled: isEnabled))
+            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
+            .opacity(configuration.isPressed ? 0.84 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .contentShape(.capsule)
+    }
+}
+
+private struct DevelopCapsuleGlassModifier: ViewModifier {
+    let isEnabled: Bool
+    @Environment(\.appAccent) private var accent
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .background(accent.color, in: .capsule)
+                .overlay {
+                    Capsule().strokeBorder(
+                        Color.white.opacity(accent == .mono ? 0.14 : 0.22),
+                        lineWidth: 0.75
+                    )
                 }
-                try Task.checkCancellation()
-                if let item = items.first,
-                    let name = item.addressRepresentations?.cityWithContext ?? item.name
-                {
-                    try library.setLocationName(name, for: photo.id)
-                }
-            } else {
-                let geocoder = CLGeocoder()
-                let placemarks = try await withTaskCancellationHandler {
-                    try await geocoder.reverseGeocodeLocation(coordinate)
-                } onCancel: {
-                    geocoder.cancelGeocode()
-                }
-                try Task.checkCancellation()
-                if let placemark = placemarks.first {
-                    let parts = [
-                        placemark.locality,
-                        placemark.administrativeArea ?? placemark.country,
-                    ].compactMap { $0 }.filter { !$0.isEmpty }
-                    let name = parts.isEmpty ? placemark.name : parts.joined(separator: ", ")
-                    if let name, !name.isEmpty {
-                        try library.setLocationName(name, for: photo.id)
-                    }
-                }
-            }
-        } catch { /* Keep the capture date when the optional lookup is unavailable. */  }
+                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+        } else if #available(iOS 26.0, macOS 26.0, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content.background(.regularMaterial, in: .capsule)
+        }
     }
 }
 
@@ -471,24 +573,60 @@ private struct PhotoRevertButton: View {
     }
 }
 
+private struct PhotoDeleteButton: View {
+    let canDelete: Bool
+    let action: () -> Void
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Button(role: .destructive) {
+            confirmDelete = true
+        } label: {
+            Label(
+                String(localized: "common.delete", defaultValue: "Delete"),
+                systemImage: "trash")
+        }
+        .accessibilityLabel(String(localized: "common.delete", defaultValue: "Delete"))
+        .accessibilityIdentifier("photo.delete")
+        .disabled(!canDelete)
+        .confirmationDialog(
+            String(localized: "photo.delete_confirm", defaultValue: "Delete Photo?"),
+            isPresented: $confirmDelete,
+            titleVisibility: .hidden
+        ) {
+            Button(
+                String(localized: "photo.delete_photo", defaultValue: "Delete Photo"),
+                role: .destructive,
+                action: action
+            )
+        }
+    }
+}
+
 /// Each page loads a cached preview; full originals stay outside the paging view.
 struct AlbumPhotoPage: View {
     @AppStorage(PreviewQuality.libraryKey) private var previewMaximum = PreviewQuality.defaultMaximum
     let photo: LibraryPhoto
     let images: LibraryImages
     var bottomInset: CGFloat = 132
+    var zoomedBottomInset: CGFloat = 132
     var usePortraitReference = true
-    var onTap: (() -> Void)? = nil
+    var showOriginal = false
     @State private var image: UIImage?
     @State private var failure: String?
     @State private var retry = 0
+    private var displayedPhoto: LibraryPhoto {
+        (showOriginal && photo.hasEdits) ? photo.originalSnapshot : photo
+    }
     var body: some View {
+        let target = displayedPhoto
         Group {
             if let image {
                 PhotoViewport(
                     image: image, topInset: PhotoInfoPanel.collapsedHeight + 4,
-                    bottomInset: bottomInset, edited: photo.hasEdits, topAligned: false,
-                    usePortraitReference: usePortraitReference, onTap: { _ in onTap?() })
+                    bottomInset: bottomInset, zoomedBottomInset: zoomedBottomInset,
+                    edited: target.hasEdits, topAligned: false,
+                    usePortraitReference: usePortraitReference)
             } else if let failure {
                 ContentUnavailableView {
                     Label(
@@ -506,13 +644,13 @@ struct AlbumPhotoPage: View {
                     String(localized: "photo.loading", defaultValue: "Loading photo…"))
             }
         }
-        .task(id: "\(photo.renderKey)-\(retry)-\(previewMaximum)") {
+        .task(id: "\(target.renderKey)-\(retry)-\(previewMaximum)") {
             do {
-                if image == nil, let thumbnail = await images.cachedThumbnail(photo) {
+                if image == nil, let thumbnail = await images.cachedThumbnail(target) {
                     try Task.checkCancellation()
                     image = UIImage(cgImage: thumbnail)
                 }
-                let frame = try await images.image(photo, thumbnail: false)
+                let frame = try await images.image(target, thumbnail: false)
                 try Task.checkCancellation()
                 image = UIImage(cgImage: frame)
                 failure = nil

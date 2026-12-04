@@ -101,19 +101,21 @@ private struct FloatingTabPillStyle: ButtonStyle {
 
 private struct FloatingTabPillSurface: ViewModifier {
     let selected: Bool
+    @Environment(\.appAccent) private var accent
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, macOS 26.0, *) {
             if selected {
                 content
-                    .background(Color.accentColor, in: .capsule)
-                    .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
+                    .background(accent.color, in: .capsule)
+                    .glassEffect(.regular.tint(accent.color).interactive(), in: .capsule)
             } else {
                 content
                     .glassEffect(.regular.interactive(), in: .capsule)
             }
         } else {
             if selected {
-                content.background(Color.accentColor, in: .capsule)
+                content.background(accent.color, in: .capsule)
             } else {
                 content
                     .background(.regularMaterial, in: .capsule)
@@ -137,9 +139,8 @@ struct PanelExpansionButton: View {
             Image(systemName: expanded ? "chevron.down" : "chevron.up")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.primary)
-                .frame(width: 32, height: 32)
+                .frame(width: 36, height: 36)
                 .adaptiveGlassCircle(interactive: true)
-                .frame(width: 40, height: 36)
                 .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.plain)

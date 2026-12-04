@@ -45,6 +45,13 @@ import UniformTypeIdentifiers
     nonisolated func fileURL(_ id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString).appendingPathExtension(Formula.fileExtension)
     }
+    /// Raw `.rnformula` JSON bytes for link/code generation, supporting both user-saved files and built-in presets.
+    nonisolated func linkSourceData(for formula: Formula) throws -> Data {
+        if BuiltInFormulae.isBuiltIn(formula.id) {
+            return try formula.data()
+        }
+        return try Data(contentsOf: fileURL(formula.id))
+    }
     enum Conflict { case replace, keepBoth }
     /// Whether a formula file is new here, already here unchanged, or a different version of
     /// one that is here.
@@ -77,19 +84,27 @@ import UniformTypeIdentifiers
         favorites = saved.favorites.intersection(Set(allItems.map(\.id)))
     }
     @discardableResult func save(_ formula: Formula) async throws -> Formula {
-        try await store.save(formula)
+        let saved = try await store.save(formula)
         try await load()
-        return formula
+        return saved
+    }
+    @discardableResult func update(_ formula: Formula) async throws -> Formula {
+        guard !BuiltInFormulae.isBuiltIn(formula.id) else { return formula }
+        let updated = try await store.update(formula)
+        try await load()
+        return updated
     }
     func rename(_ id: UUID, name: String, note: String) async throws {
         guard !BuiltInFormulae.isBuiltIn(id) else { return }
         try await store.rename(id, name: name, note: note)
         try await load()
     }
-    @discardableResult func duplicate(_ id: UUID, name: String) async throws -> UUID {
+    @discardableResult func duplicate(_ id: UUID, name: String? = nil) async throws -> UUID {
         let copyID: UUID
         if let builtIn = BuiltInFormulae.all.first(where: { $0.id == id }) {
-            let duplicated = try Formula.duplicating(try builtIn.data(), name: name)
+            let unique = try Formula.uniqueName(
+                name ?? builtIn.name, existing: allItems.map(\.name))
+            let duplicated = try Formula.duplicating(try builtIn.data(), name: unique)
             copyID = try await store.add(duplicated.data, keepBoth: false)
         } else {
             copyID = try await store.duplicate(id, name: name)
@@ -179,19 +194,51 @@ actor FormulaFiles {
         items += found.values.sorted { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
         return (items, Set(saved.favorites), hidden)
     }
-    func save(_ formula: Formula) throws {
+    private func existingNames(excluding excludedID: UUID? = nil) -> [String] {
+        var names = BuiltInFormulae.all.filter { $0.id != excludedID }.map(\.name)
+        guard FileManager.default.fileExists(atPath: directory.path),
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: nil)
+        else { return names }
+        for file in files where file.pathExtension == Formula.fileExtension {
+            guard let data = try? Data(contentsOf: file), let formula = try? Formula(data: data),
+                formula.id.uuidString == file.deletingPathExtension().lastPathComponent,
+                formula.id != excludedID
+            else { continue }
+            names.append(formula.name)
+        }
+        return names
+    }
+    func save(_ formula: Formula) throws -> Formula {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try formula.data().write(to: url(formula.id), options: .atomic)
+        var copy = formula
+        copy.name = try Formula.uniqueName(formula.name, existing: existingNames(excluding: formula.id))
+        try copy.data().write(to: url(copy.id), options: .atomic)
         var saved = readIndex()
-        if !saved.order.contains(formula.id) { saved.order.append(formula.id) }
+        if !saved.order.contains(copy.id) { saved.order.append(copy.id) }
         try write(saved)
+        return copy
+    }
+    func update(_ formula: Formula) throws -> Formula {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var copy = formula
+        copy.name = try Formula.uniqueName(formula.name, existing: existingNames(excluding: formula.id))
+        try copy.data().write(to: url(copy.id), options: .atomic)
+        var saved = readIndex()
+        if !saved.order.contains(copy.id) { saved.order.append(copy.id) }
+        try write(saved)
+        return copy
     }
     func rename(_ id: UUID, name: String, note: String) throws {
-        let data = try Formula.renaming(Data(contentsOf: url(id)), name: name, note: note)
+        let unique = try Formula.uniqueName(name, existing: existingNames(excluding: id))
+        let data = try Formula.renaming(Data(contentsOf: url(id)), name: unique, note: note)
         try data.write(to: url(id), options: .atomic)
     }
-    func duplicate(_ id: UUID, name: String) throws -> UUID {
-        let copy = try Formula.duplicating(Data(contentsOf: url(id)), name: name)
+    func duplicate(_ id: UUID, name: String? = nil) throws -> UUID {
+        let raw = try Data(contentsOf: url(id))
+        let source = try Formula(data: raw)
+        let unique = try Formula.uniqueName(name ?? source.name, existing: existingNames())
+        let copy = try Formula.duplicating(raw, name: unique)
         try copy.data.write(to: url(copy.id), options: .atomic)
         var saved = readIndex()
         let position = saved.order.firstIndex(of: id).map { $0 + 1 } ?? saved.order.count
@@ -207,13 +254,10 @@ actor FormulaFiles {
         for id in ids { try? FileManager.default.removeItem(at: url(id)) }
     }
     func matches(_ id: UUID, _ data: Data) -> Bool {
-        // A link leaves out the framing a formula never has; the file it came from is still the same.
+        // A link leaves out non-portable framing; the file it came from is still the same.
         func settings(_ data: Data) -> NSDictionary? {
             guard var file = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            if var recipe = file["recipe"] as? [String: Any] {
-                for key in FormulaLink.framing { recipe[key] = nil }
-                file["recipe"] = recipe
-            }
+            FormulaLink.stripNonPortableFraming(&file)
             return file as NSDictionary
         }
         guard let stored = try? Data(contentsOf: url(id)), let a = settings(stored), let b = settings(data)
@@ -223,10 +267,27 @@ actor FormulaFiles {
     func add(_ incoming: Data, keepBoth: Bool) throws -> UUID {
         var data = try Formula.strippingAttachments(incoming)
         var formula = try Formula(data: data)
-        if keepBoth, FileManager.default.fileExists(atPath: url(formula.id).path) {
-            let copy = try Formula.duplicating(data, name: formula.name)
-            data = copy.data
-            formula = try Formula(data: data)
+        let exists = FileManager.default.fileExists(atPath: url(formula.id).path)
+        if exists {
+            if keepBoth {
+                let unique = try Formula.uniqueName(formula.name, existing: existingNames())
+                let copy = try Formula.duplicating(data, name: unique)
+                data = copy.data
+                formula = try Formula(data: data)
+            } else {
+                let unique = try Formula.uniqueName(
+                    formula.name, existing: existingNames(excluding: formula.id))
+                if unique != formula.name {
+                    data = try Formula.renaming(data, name: unique, note: formula.note)
+                    formula = try Formula(data: data)
+                }
+            }
+        } else {
+            let unique = try Formula.uniqueName(formula.name, existing: existingNames())
+            if unique != formula.name {
+                data = try Formula.renaming(data, name: unique, note: formula.note)
+                formula = try Formula(data: data)
+            }
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: url(formula.id), options: .atomic)

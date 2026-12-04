@@ -389,10 +389,10 @@ struct FormulaDetailView: View {
     @State private var copied = false
     /// The link that carries this formula, or nil when it is too large for one.
     private var link: URL? {
-        if let builtIn = BuiltInFormulae.all.first(where: { $0.id == id }) {
-            return try? FormulaLink.url(for: builtIn.data())
-        }
-        return try? FormulaLink.url(for: Data(contentsOf: library.formulae.fileURL(id)))
+        guard let formula = library.formulae.formula(id),
+            let data = try? library.formulae.linkSourceData(for: formula)
+        else { return nil }
+        return try? FormulaLink.url(for: data)
     }
 
     var body: some View {

@@ -88,6 +88,7 @@ actor CameraService {
     nonisolated enum Event: Sendable {
         case ready(Bool)
         case inFlight(count: Int, max: Int)
+        case focusReset
         case interrupted(String)
         case resumed
         case failed(String)
@@ -233,7 +234,14 @@ actor CameraService {
         }
         return filtered.isEmpty ? sorted : filtered
     }
-    func start() async throws -> Configuration {
+    nonisolated static func desiredQualityPrioritization(
+        for format: CameraFormat
+    ) -> AVCapturePhotoOutput.QualityPrioritization {
+        format == .bayerRAW ? .speed : .quality
+    }
+    func start(
+        preferredFormat: CameraFormat? = nil, highResolution: Bool = false, flash: Bool = false
+    ) async throws -> Configuration {
         guard !closed else { throw CancellationError() }
         #if targetEnvironment(simulator)
             throw CameraFailure.unavailable
@@ -245,7 +253,12 @@ actor CameraService {
             }
             guard !closed else { throw CancellationError() }
             guard allowed else { throw CameraFailure.denied }
-            if source == nil { try configure() }
+            if source == nil {
+                if let preferredFormat { self.preferredFormat = preferredFormat }
+                self.highResolution = highResolution
+                self.preparedFlash = flash
+                try configure()
+            }
             stopRequested = false
             if !session.isRunning { session.startRunning() }
             guard session.isRunning, source != nil else { throw CameraFailure.configuration }
@@ -343,6 +356,7 @@ actor CameraService {
             for old in session.outputs { session.removeOutput(old) }
             session.sessionPreset = .photo
             let selectedInput = try AVCaptureDeviceInput(device: selectedDevice)
+            selectedInput.unifiedAutoExposureDefaultsEnabled = true
             inputs[selected.id] = selectedInput
             guard session.canAddInput(selectedInput) else { throw CameraFailure.configuration }
             session.addInput(selectedInput)
@@ -358,21 +372,34 @@ actor CameraService {
             try configureOutput(device: selectedDevice, macro: false)
             activeLens = selected
             observeSession()
+            prepareCapture(
+                deviceID: selectedDevice.uniqueID, format: preferredFormat,
+                flash: preparedFlash && selectedDevice.hasFlash && output.supportedFlashModes.contains(.on),
+                force: true)
             session.commitConfiguration()
         } catch {
             session.commitConfiguration()
             throw error
         }
-        prepareCapture(deviceID: selectedDevice.uniqueID, format: preferredFormat, flash: preparedFlash, force: true)
     }
     private func configureOutput(device: AVCaptureDevice, macro: Bool) throws {
         try device.lockForConfiguration()
         device.videoZoomFactor = 1
+        if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
         if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
+        if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
         if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
+        }
+        device.isSubjectAreaChangeMonitoringEnabled = false
+        if device.isLowLightBoostSupported {
+            device.automaticallyEnablesLowLightBoostWhenAvailable = true
         }
         let targetBias = Self.clampedExposureBias(
             desiredExposureBias, min: device.minExposureTargetBias, max: device.maxExposureTargetBias)
@@ -406,11 +433,11 @@ actor CameraService {
         }
         // Enable ZSL and responsive capture after maxPhotoDimensions/ProRAW settle so AVFoundation
         // does not reset them during output format reconfiguration. Keep fast capture prioritization
-        // off in high-resolution mode so AVFoundation never bins 48 MP requests down for burst speed.
+        // off so AVFoundation never silently downgrades .quality low-light / ProRAW fusion.
         if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
         if output.isResponsiveCaptureSupported { output.isResponsiveCaptureEnabled = true }
         if output.isFastCapturePrioritizationSupported {
-            output.isFastCapturePrioritizationEnabled = !highResolution
+            output.isFastCapturePrioritizationEnabled = false
         }
         configureControls(device: device)
         let deviceChanged = sourceDeviceID != device.uniqueID || source == nil
@@ -550,8 +577,7 @@ actor CameraService {
                 kCVPixelBufferHeightKey as String: max(2, Int(Double(size.height) * scale) & ~1),
             ]
         }
-        let desired: AVCapturePhotoOutput.QualityPrioritization =
-            format == .bayerRAW ? .speed : (highResolution ? .quality : .balanced)
+        let desired = Self.desiredQualityPrioritization(for: format)
         settings.photoQualityPrioritization =
             desired.rawValue <= output.maxPhotoQualityPrioritization.rawValue
             ? desired : output.maxPhotoQualityPrioritization
@@ -621,8 +647,14 @@ actor CameraService {
         let previousMacro = self.macro
         let input: AVCaptureDeviceInput
         do {
-            input = try inputs[id] ?? AVCaptureDeviceInput(device: device)
-            inputs[id] = input
+            if let existing = inputs[id] {
+                input = existing
+            } else {
+                let created = try AVCaptureDeviceInput(device: device)
+                created.unifiedAutoExposureDefaultsEnabled = true
+                inputs[id] = created
+                input = created
+            }
         } catch {
             throw error
         }
@@ -662,16 +694,46 @@ actor CameraService {
         let point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
         if device.isFocusPointOfInterestSupported {
             device.focusPointOfInterest = point
-            if device.isFocusModeSupported(.continuousAutoFocus) {
+            if device.isFocusModeSupported(.autoFocus) {
+                device.focusMode = .autoFocus
+            } else if device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
             }
         }
         if device.isExposurePointOfInterestSupported {
             device.exposurePointOfInterest = point
-            if device.isExposureModeSupported(.continuousAutoExposure) {
+            if device.isExposureModeSupported(.autoExpose) {
+                device.exposureMode = .autoExpose
+            } else if device.isExposureModeSupported(.continuousAutoExposure) {
                 device.exposureMode = .continuousAutoExposure
             }
         }
+        device.isSubjectAreaChangeMonitoringEnabled = true
+    }
+    func resetFocusAndExposure() throws {
+        guard session.isRunning, !session.isInterrupted,
+            let device = (session.inputs.first as? AVCaptureDeviceInput)?.device
+        else { return }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
+        if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+        if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
+        if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+        }
+        device.isSubjectAreaChangeMonitoringEnabled = false
+        sink.yield(.focusReset)
+    }
+    private func handleSubjectAreaDidChange(deviceID: String?) {
+        guard let deviceID, deviceID == activeLens?.id else { return }
+        try? resetFocusAndExposure()
     }
     nonisolated static func clampedExposureBias(
         _ desired: Double, min minBias: Float, max maxBias: Float
@@ -746,6 +808,12 @@ actor CameraService {
                 forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil
             ) { [weak self] _ in
                 Task { await self?.handleMediaServicesReset() }
+            },
+            center.addObserver(
+                forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil
+            ) { [weak self] note in
+                let deviceID = (note.object as? AVCaptureDevice)?.uniqueID
+                Task { await self?.handleSubjectAreaDidChange(deviceID: deviceID) }
             },
         ]
         readiness = output.observe(\.captureReadiness, options: [.initial, .new]) { [weak self] _, _ in
@@ -857,6 +925,7 @@ actor CameraService {
     /// `onStored` runs asynchronously once ISP processing and disk writing finish.
     func takePhoto(
         token: CaptureToken, rotation: CGFloat, inbox: CameraInbox, location: CaptureLocation?,
+        fallbackLocation: @escaping @Sendable () -> CaptureLocation? = { nil },
         flash: Bool = false,
         onExposure: @escaping @MainActor @Sendable (CaptureToken, CGImage?) -> Void,
         onStillPreview: @escaping @MainActor @Sendable (CaptureToken, CGImage) -> Void,
@@ -898,7 +967,8 @@ actor CameraService {
                 id: id, token: token, expectsRAW: token.format.isRAW,
                 fileExtension: token.format.fileExtension,
                 requestedDimensions: requestedDimensions,
-                inbox: inbox, location: location, writeQueue: writeQueue,
+                inbox: inbox, location: location, fallbackLocation: fallbackLocation,
+                writeQueue: writeQueue,
                 exposureContinuation: continuation,
                 requestSnapshot: requestSnapshot,
                 onExposure: onExposure,
@@ -944,7 +1014,8 @@ nonisolated private final class PhotoCapture: NSObject, AVCapturePhotoCaptureDel
     private let fileExtension: String
     private let requestedDimensions: CMVideoDimensions
     private let inbox: CameraInbox
-    private let location: CaptureLocation?
+    private var resolvedLocation: CaptureLocation?
+    private let fallbackLocation: @Sendable () -> CaptureLocation?
     private let writeQueue: DispatchQueue
     private let lock = NSLock()
     private var completed = false
@@ -962,6 +1033,7 @@ nonisolated private final class PhotoCapture: NSObject, AVCapturePhotoCaptureDel
     init(
         id: Int64, token: CameraService.CaptureToken, expectsRAW: Bool, fileExtension: String,
         requestedDimensions: CMVideoDimensions, inbox: CameraInbox, location: CaptureLocation?,
+        fallbackLocation: @escaping @Sendable () -> CaptureLocation?,
         writeQueue: DispatchQueue, exposureContinuation: CheckedContinuation<Void, Error>,
         requestSnapshot: @escaping @Sendable (@escaping @Sendable (CGImage?) -> Void) -> Void,
         onExposure: @escaping @MainActor @Sendable (CameraService.CaptureToken, CGImage?) -> Void,
@@ -975,7 +1047,8 @@ nonisolated private final class PhotoCapture: NSObject, AVCapturePhotoCaptureDel
         self.fileExtension = fileExtension
         self.requestedDimensions = requestedDimensions
         self.inbox = inbox
-        self.location = location
+        self.resolvedLocation = location
+        self.fallbackLocation = fallbackLocation
         self.writeQueue = writeQueue
         self.exposureContinuation = exposureContinuation
         self.requestSnapshot = requestSnapshot
@@ -987,7 +1060,7 @@ nonisolated private final class PhotoCapture: NSObject, AVCapturePhotoCaptureDel
 
     func replacementMetadata(for photo: AVCapturePhoto) -> [String: Any]? {
         var metadata = photo.metadata
-        if let location { metadata[kCGImagePropertyGPSDictionary as String] = location.gps }
+        if let resolvedLocation { metadata[kCGImagePropertyGPSDictionary as String] = resolvedLocation.gps }
         return metadata
     }
 
@@ -1044,9 +1117,12 @@ nonisolated private final class PhotoCapture: NSObject, AVCapturePhotoCaptureDel
             let onStillPreview = onStillPreview
             Task { @MainActor in onStillPreview(token, preview) }
         }
+        if resolvedLocation == nil {
+            resolvedLocation = fallbackLocation()
+        }
         let serializationStarted = ProcessInfo.processInfo.systemUptime
         guard
-            let data = location == nil
+            let data = resolvedLocation == nil
                 ? photo.fileDataRepresentation() : photo.fileDataRepresentation(with: self)
         else {
             writeResult = .failure(expectsRAW ? CameraFailure.noData : CameraFailure.noPhotoData)

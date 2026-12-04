@@ -4,6 +4,9 @@ import UIKit
 @main
 struct SpektraCamApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    init() {
+        CameraEZSettings.registerDefaults()
+    }
     var body: some Scene {
         WindowGroup {
             ContentView()

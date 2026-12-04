@@ -146,10 +146,15 @@ nonisolated enum FilmEdgeRenderer {
     /// `region` limits the result to a rectangle of the canvas (for the loupe), always in a store.
     static func padded(
         _ input: SourceImageRenderer.Input, geometry: FilmEdgeGeometry,
-        region: (x: Int, y: Int, w: Int, h: Int)? = nil
+        region: (x: Int, y: Int, w: Int, h: Int)? = nil,
+        subOrigin: (ix0: Int, iy0: Int, fullW: Int, fullH: Int)? = nil
     ) throws -> SourceImageRenderer.Input {
         let width = region?.w ?? geometry.width, height = region?.h ?? geometry.height
         let left = Double(region?.x ?? 0), top = Double(region?.y ?? 0)
+        let fullW = subOrigin?.fullW ?? input.width
+        let fullH = subOrigin?.fullH ?? input.height
+        let offX = Double(subOrigin?.ix0 ?? 0)
+        let offY = Double(subOrigin?.iy0 ?? 0)
         let store = region != nil || PixelStore.isLarge(width: width, height: height)
             ? try PixelStore(width: width, height: height, format: .working) : nil
         var pixels = Array(repeating: SIMD4<Float>.zero, count: store == nil ? width * height : 0)
@@ -173,8 +178,10 @@ nonisolated enum FilmEdgeRenderer {
             @inline(__always) func computeRow(_ y: Int, into rowPtr: UnsafeMutablePointer<SIMD4<Float>>) {
                 for x in 0..<width {
                     let (fx, fy) = geometry.film(left + Double(x) + 0.5, top + Double(y) + 0.5)
-                    let sx = min(max((fx + supX) / (2 * supX) * Double(input.width) - 0.5, 0), Double(input.width - 1))
-                    let sy = min(max((fy + supY) / (2 * supY) * Double(input.height) - 0.5, 0), Double(input.height - 1))
+                    let rawSx = min(max((fx + supX) / (2 * supX) * Double(fullW) - 0.5, 0), Double(fullW - 1)) - offX
+                    let rawSy = min(max((fy + supY) / (2 * supY) * Double(fullH) - 0.5, 0), Double(fullH - 1)) - offY
+                    let sx = min(max(rawSx, 0), Double(input.width - 1))
+                    let sy = min(max(rawSy, 0), Double(input.height - 1))
                     let x0 = Int(sx), x1 = min(x0 + 1, input.width - 1), fx0 = Float(sx - Double(x0))
                     let y0 = Int(sy), y1 = min(y0 + 1, input.height - 1), fy0 = Float(sy - Double(y0))
                     let a = sample(y0 * input.width + x0) * (1 - fx0) + sample(y0 * input.width + x1) * fx0

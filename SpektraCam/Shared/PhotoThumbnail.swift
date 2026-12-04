@@ -10,6 +10,8 @@ private struct CircularActionSurface<Content: View>: View {
     var prominent = false
     var destructive = false
     var isPressed = false
+    var diameter: CGFloat = 44
+    var iconSize: CGFloat = 17
     @ViewBuilder let content: () -> Content
     @Environment(\.isEnabled) private var isEnabled
 
@@ -26,37 +28,41 @@ private struct CircularActionSurface<Content: View>: View {
         content()
             .labelStyle(.iconOnly)
             .imageScale(.large)
-            .font(.system(size: 17, weight: activeFill ? .semibold : .medium))
+            .font(.system(size: iconSize, weight: activeFill ? .semibold : .medium))
+            .symbolRenderingMode(.monochrome)
             .foregroundStyle(foreground)
-            .frame(width: 44, height: 44)
+            .frame(width: diameter, height: diameter)
             .modifier(CircularActionGlassModifier(activeFill: activeFill))
+            .scaleEffect(isPressed ? 0.95 : 1.0)
             .opacity(isPressed ? 0.82 : 1)
+            .animation(.easeOut(duration: 0.12), value: isPressed)
             .contentShape(.circle)
     }
 }
 
 private struct CircularActionGlassModifier: ViewModifier {
     let activeFill: Bool
+    @Environment(\.appAccent) private var accent
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            if activeFill {
-                content
-                    .background(Color.accentColor, in: .circle)
-                    .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .circle)
-            } else {
-                content
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
+        if activeFill {
+            content
+                .background(accent.color, in: .circle)
+                .overlay {
+                    Circle().strokeBorder(
+                        Color.white.opacity(accent == .mono ? 0.14 : 0.22),
+                        lineWidth: 0.75
+                    )
+                }
+                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+        } else if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .circle)
         } else {
             content
-                .background(
-                    activeFill ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.regularMaterial),
-                    in: .circle
-                )
+                .background(.regularMaterial, in: .circle)
                 .overlay {
-                    if !activeFill {
-                        Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-                    }
+                    Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
                 }
         }
     }
@@ -65,13 +71,17 @@ private struct CircularActionGlassModifier: ViewModifier {
 private struct PhotoActionButtonStyle: ButtonStyle {
     var selected = false
     var prominent = false
+    var diameter: CGFloat = 44
+    var iconSize: CGFloat = 17
 
     func makeBody(configuration: Configuration) -> some View {
         CircularActionSurface(
             selected: selected,
             prominent: prominent,
             destructive: configuration.role == .destructive,
-            isPressed: configuration.isPressed
+            isPressed: configuration.isPressed,
+            diameter: diameter,
+            iconSize: iconSize
         ) {
             configuration.label
         }
@@ -112,24 +122,6 @@ struct CameraButton: View {
     var prominent = false
     @Environment(\.openCamera) private var openCamera
     var body: some View {
-        Group {
-            if prominent {
-                action
-                    .labelStyle(.iconOnly)
-                    .imageScale(.large)
-                    .font(.system(size: 18, weight: .semibold))
-                    .adaptiveGlassButton(prominent: true).controlSize(.large).tint(Color.accentColor)
-                    .foregroundStyle(.onAccent)
-                    .frame(width: 52, height: 52)
-            } else {
-                action
-                    .photoActionStyle(prominent: true)
-            }
-        }
-        .disabled(openCamera == nil)
-        .accessibilityIdentifier("camera.open")
-    }
-    private var action: some View {
         Button(
             String(localized: "camera.camera", defaultValue: "Camera"),
             systemImage: "camera"
@@ -137,8 +129,16 @@ struct CameraButton: View {
             Haptics.impact(.light)
             openCamera?()
         }
-        .buttonBorderShape(.circle)
+        .buttonStyle(
+            PhotoActionButtonStyle(
+                prominent: true,
+                diameter: prominent ? 52 : 44,
+                iconSize: prominent ? 19 : 17
+            )
+        )
+        .disabled(openCamera == nil)
         .accessibilityLabel(String(localized: "camera.camera", defaultValue: "Camera"))
+        .accessibilityIdentifier("camera.open")
     }
 }
 
@@ -232,6 +232,7 @@ struct LibraryThumbnail: View {
     let images: LibraryImages
     let selecting: Bool
     let selected: Bool
+    @Environment(\.appAccent) private var accent
     var body: some View {
         PhotoThumbnail(photo: photo, images: images).aspectRatio(1, contentMode: .fit)
             .overlay(alignment: .topTrailing) {
@@ -240,7 +241,7 @@ struct LibraryThumbnail: View {
                         .font(.title2).symbolRenderingMode(.palette)
                         .foregroundStyle(
                             selected ? AnyShapeStyle(.onAccent) : AnyShapeStyle(.white),
-                            selected ? Color.accentColor : .white)
+                            selected ? accent.color : .white)
                         .shadow(radius: 2).padding(7)
                 }
             }

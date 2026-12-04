@@ -10,7 +10,7 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
     /// The newest version of each part this build reads. Raise one only when stored values
     /// change meaning; a field that is merely added decodes with its default and needs no bump.
     /// A Darkroom upgrade raises only Darkroom, and older builds still apply the Look.
-    static let readable: [EditRecipe.Part: Int] = [.look: 2, .exposure: 2, .darkroom: 1]
+    static let readable: [EditRecipe.Part: Int] = [.look: 2, .frame: 1, .exposure: 2, .darkroom: 1]
 
     /// Enough to ask for the right file: a LUT's id is the SHA-256 of its bytes.
     struct LUT: Codable, Equatable, Identifiable, Sendable {
@@ -47,16 +47,18 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
     var recipe: EditRecipe
     var luts: [LUT]
 
-    /// A new formula from an edit. Only the chosen parts are kept, so a part the author left
-    /// out is not carried along in the file.
+    /// A new formula (or in-place update when `id` and `created` are supplied) from an edit.
+    /// Only the chosen parts are kept, so a part the author left out is not carried along in the file.
     init(
+        id: UUID = UUID(), created: Date? = nil,
         name: String, note: String = "", parts: Set<EditRecipe.Part>, from source: EditRecipe,
         luts: [LUT], neutralTemperature: Double? = nil
     ) throws {
-        id = UUID()
+        self.id = id
         self.name = try Self.validated(name)
         self.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        created = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))  // As stored.
+        let timestamp = created ?? Date()
+        self.created = Date(timeIntervalSince1970: timestamp.timeIntervalSince1970.rounded(.down))  // As stored.
         var normalized = source
         if let neutralTemperature, let kelvin = normalized.temperature,
             abs(kelvin - neutralTemperature) <= 0.5
@@ -96,7 +98,7 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
         self.parts = EditRecipe.Part.allCases.filter(parts.contains)
         self.partVersions = Dictionary(uniqueKeysWithValues: self.parts.map { ($0, Self.readable[$0] ?? 1) })
         self.unreadable = []
-        self.recipe = LookClip(recipe).recipe
+        self.recipe = EditRecipe().taking(Set(self.parts), from: LookClip(recipe).recipe, rawTarget: true)
         self.luts = []
     }
 
@@ -104,6 +106,33 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 80 else { throw Failure.name }
         return name
+    }
+    /// Returns a unique formula name (`_1`, `_2`, ...) when `proposed` collides (case-insensitively)
+    /// with any name in `existing`. Preserves numeric suffixes like `"Portra_400"` unless the bare
+    /// stem (`"Portra"`) is also an existing formula name.
+    static func uniqueName(_ proposed: String, existing: some Sequence<String>) throws -> String {
+        let clean = try validated(proposed)
+        let taken = Set(existing.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        guard taken.contains(clean.lowercased()) else { return clean }
+        let stem: String = {
+            guard let underscore = clean.lastIndex(of: "_"), underscore > clean.startIndex else {
+                return clean
+            }
+            let digits = clean[clean.index(after: underscore)...]
+            guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return clean
+            }
+            let prefix = String(clean[..<underscore])
+            return taken.contains(prefix.lowercased()) ? prefix : clean
+        }()
+        var index = 1
+        while true {
+            let suffix = "_\(index)"
+            let maxStem = max(1, 80 - suffix.count)
+            let candidate = String(stem.prefix(maxStem)) + suffix
+            if !taken.contains(candidate.lowercased()) { return candidate }
+            index += 1
+        }
     }
     /// LUTs the formula calls for that are not installed.
     func missingLUTs(installed: Set<String>) -> [LUT] {
@@ -113,10 +142,16 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
     }
     /// Apply this formula's readable parts to `base`, respecting stored per-part versions.
     func applied(
-        to base: EditRecipe, parts subset: Set<EditRecipe.Part>? = nil, rawTarget: Bool
+        to base: EditRecipe, parts subset: Set<EditRecipe.Part>? = nil, rawTarget: Bool,
+        rollRandomCaption: Bool = true
     ) -> EditRecipe {
         let chosen = Set(parts).intersection(subset ?? Set(parts))
         var next = base.taking(chosen, from: recipe, rawTarget: rawTarget, partVersions: partVersions)
+        if rollRandomCaption, chosen.contains(.darkroom),
+            let db = next.dateBack, db.randomPhrase, db.usesCaption
+        {
+            next.dateBack?.autoboyPhrase = DateBackConfig.AutoboyPhrase.allCases.randomElement() ?? .iLoveYou
+        }
         next.appliedFormula = EditRecipe.AppliedFormula(
             id: id, name: name, baseDigest: next.formulaStateDigest)
         return next
@@ -179,7 +214,28 @@ nonisolated struct Formula: Identifiable, Equatable, Sendable {
             }
         }
         if !readable.contains(.darkroom) { for key in Self.darkroomKeys { stored[key] = nil } }
+        if !readable.contains(.frame) {
+            stored["crop"] = nil
+        } else if let cropObj = stored["crop"] as? [String: Any],
+            let rawAspect = cropObj["aspect"] as? String,
+            CropAspect(rawValue: rawAspect) == nil,
+            !["3:4", "2:3", "9:16"].contains(rawAspect)
+        {
+            stored["crop"] = nil
+            readable.removeAll { $0 == .frame }
+            decodedVersions.removeValue(forKey: .frame)
+            newer.append(EditRecipe.Part.frame.rawValue)
+        }
         var decoded = decode(stored)
+        if decoded == nil, readable.contains(.frame) {
+            stored["crop"] = nil
+            decoded = decode(stored)
+            if decoded != nil {
+                readable.removeAll { $0 == .frame }
+                decodedVersions.removeValue(forKey: .frame)
+                newer.append(EditRecipe.Part.frame.rawValue)
+            }
+        }
         if decoded == nil, readable.contains(.darkroom) {
             // An added paper or gate is a value this build cannot name. The Look still reads.
             for key in Self.darkroomKeys { stored[key] = nil }

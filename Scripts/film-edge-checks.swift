@@ -171,7 +171,7 @@ import UniformTypeIdentifiers
             // The route's holder flags, as `renderedFilmEdgeLayout` sets them.
             var routed = distress
             routed.scanHolder = type == .invertedScan || type == .negativeScan; routed.invertedScan = type == .invertedScan
-            let g = geometry(routed, perforation: perforation, gate: { var r = FilmEdgeGate(.loose); r.holderDetail = 1; return r }())
+            let g = geometry(routed, perforation: perforation, gate: { var r = FilmEdgeGate(.rough); r.holderDetail = 1; return r }())
             let cpu = try pipeline.process(rgb, width: g.width, height: g.height, stochastic: false, edge: g, autoExposureEV: 0)
             let metal = try await gpu.process(input, width: g.width, height: g.height, pipeline: pipeline,
                 stochastic: false, autoExposureEV: 0, edge: g)
@@ -190,7 +190,7 @@ import UniformTypeIdentifiers
             selection.manualType = .negativePrint
             var recipe = base; recipe.filmEdgeSelection = selection
             let pipeline = try FilmPipeline(library: library, recipe: FilmEdgeRenderer.materialRecipe(recipe))
-            let g = geometry(printed, gate: FilmEdgeGate(.loose), zoom: 0.92, easel: easel)
+            let g = geometry(printed, gate: FilmEdgeGate(.rough), zoom: 0.92, easel: easel)
             precondition(g.easelOffset.x != 0 && g.easelOffset.y != 0, "Hand-set easel had no offset")
             // The opening sets this canvas's size: a smooth synthetic scene of its own.
             let scene = (0..<(g.width * g.height)).map { i -> SIMD4<Float> in
@@ -594,19 +594,19 @@ import UniformTypeIdentifiers
         for y in 0..<Int(gd.gate.minY) { for x in 0..<gd.width where gd.carrierCoverage(x: x, y: y) > gb.carrierCoverage(x: x, y: y) + 0.05 { specks += 1 } }
         precondition(specks > 20, "Holder edge detail produced no light specks")
         // Gate types: values as specified; tilt/bulge moved to Distress in v5 while legacy v4 gates retain defaults.
-        let natural = FilmEdgeGate(), loose = FilmEdgeGate(.loose), precise = FilmEdgeGate(.precise)
-        precondition(natural.kind == .natural && precise.kind == .precise && loose.kind == .loose
+        let natural = FilmEdgeGate(), rough = FilmEdgeGate(.rough), precise = FilmEdgeGate(.precise)
+        precondition(natural.kind == .natural && precise.kind == .precise && rough.kind == .rough
             && precise.tilt == 0 && precise.bulge == 0 && natural.tilt == 0 && natural.bulge == 0
-            && loose.tilt == 0 && loose.bulge == 0
-            && natural.softness == 0.03 && natural.wear == 0.02 && loose.softness == 0.05 && loose.wear == 0.04
-            && loose.holderBlur > natural.holderBlur && natural.holderBlur > precise.holderBlur, "Gate type values")
-        precondition(!FilmEdgeGate.Kind.allCases.map(\.rawValue).contains("rough"), "Rough gate kind should be removed")
+            && rough.tilt == 0 && rough.bulge == 0
+            && natural.softness == 0.03 && natural.wear == 0.02 && rough.softness == 0.05 && rough.wear == 0.04
+            && rough.holderBlur > natural.holderBlur && natural.holderBlur > precise.holderBlur, "Gate type values")
+        precondition(!FilmEdgeGate.Kind.allCases.map(\.rawValue).contains("loose"), "Loose gate kind should be renamed to rough")
         let legacyRough = try JSONDecoder().decode(
             FilmEdgeGate.self,
             from: Data(#"{"softness":0.05,"wear":0.04,"holderBlur":0.22,"holderDetail":0.65,"tilt":0.8,"bulge":1.0}"#.utf8))
         precondition(legacyRough.kind == nil && legacyRough.tilt == 0.8 && legacyRough.bulge == 1.0,
             "Legacy rough gate JSON did not decode as Custom")
-        var legacyLayout = FilmEdgeLayout(); legacyLayout.gate = FilmEdgeGate(.loose)
+        var legacyLayout = FilmEdgeLayout(); legacyLayout.gate = FilmEdgeGate(.rough)
         legacyLayout.gate.tilt = 0.5; legacyLayout.gate.bulge = 0.6
         legacyLayout.distress = FilmEdgeDistress.Preset.lab.legacyValues
         legacyLayout.distress.amount = 0  // v4 preserved gate tilt/bulge even at Amount 0.
@@ -614,10 +614,10 @@ import UniformTypeIdentifiers
         precondition(abs(abs(legacyZeroResolved.tilt) - 0.5) < 1e-9 && abs(legacyZeroResolved.bulge - 0.6) < 1e-9,
             "Legacy v4 gate tilt/bulge vanished at Amount 0: \(legacyZeroResolved.tilt), \(legacyZeroResolved.bulge)")
         var crooked = FilmEdgeDistress(); crooked.tilt = 1
-        var cookedLayout = FilmEdgeLayout(); cookedLayout.gate = FilmEdgeGate(.loose); cookedLayout.distress = crooked
+        var cookedLayout = FilmEdgeLayout(); cookedLayout.gate = FilmEdgeGate(.rough); cookedLayout.distress = crooked
         let resolvedStraight = FilmEdgeGeometry.resolve(cookedLayout)
         precondition(abs(resolvedStraight.tilt - 1.0) < 1e-9 && resolvedStraight.bulge == 0,
-            "v5 Loose gate injected unwanted tilt/bulge: \(resolvedStraight.tilt), \(resolvedStraight.bulge)")
+            "v5 Rough gate injected unwanted tilt/bulge: \(resolvedStraight.tilt), \(resolvedStraight.bulge)")
         let flatGate = FilmEdgeGate(.precise)
         var bulged = FilmEdgeDistress(); bulged.bulge = 1
         let level = geometry(FilmEdgeDistress(), longEdge: 1024, gate: flatGate), round = geometry(bulged, longEdge: 1024, gate: flatGate)
@@ -701,7 +701,7 @@ import UniformTypeIdentifiers
             rollLayout.format = .roll120
             rollLayout.rollFrame = .six45
             rollLayout.rollGate = .hasselblad
-            rollLayout.gate = FilmEdgeGate(.loose)
+            rollLayout.gate = FilmEdgeGate(.rough)
             rollLayout.distress.bulge = 1.0
             rollLayout.scanZoom = 0.85
             var sel = FilmEdgeSelection(); sel.mode = .manual; sel.manualType = .reversalScan
@@ -1131,11 +1131,12 @@ import UniformTypeIdentifiers
                 && !cleanDefaults.isLeakEnabled,
             "Unexpected Clean/Leaky/Worn preset holeVariation or defaults")
         var labTiltPos = false, labTiltNeg = false, labBulgePos = false, labBulgeNeg = false
+        var wornBulgePos = false, wornBulgeNeg = false
         for s in UInt32(1)...24 {
             let lab = FilmEdgeDistress.Preset.lab.values(seed: s)
             precondition(
                 abs(lab.tilt) >= 0.049 && abs(lab.tilt) <= 0.251
-                    && abs(lab.bulge) >= 0.039 && abs(lab.bulge) <= 0.201
+                    && abs(lab.bulge) >= 0.199 && abs(lab.bulge) <= 0.301
                     && abs(lab.holeVariation - 0.25) < 1e-9
                     && abs(lab.edgeFog - 0.20) < 1e-9 && abs(lab.scratches - 0.10) < 1e-9
                     && lab.dust == 0 && !lab.isLeakEnabled,
@@ -1143,8 +1144,20 @@ import UniformTypeIdentifiers
             if lab.tilt > 0 { labTiltPos = true } else { labTiltNeg = true }
             if lab.bulge > 0 { labBulgePos = true } else { labBulgeNeg = true }
             precondition(lab.preset == .lab, "Lab scan lost preset identity for seed \(s)")
+
+            let worn = FilmEdgeDistress.Preset.worn.values(seed: s)
+            precondition(
+                abs(worn.bulge) >= 0.499 && abs(worn.bulge) <= 0.801 && worn.preset == .worn,
+                "Old camera preset curl out of range (±50..80%) for seed \(s): \(worn)")
+            if worn.bulge > 0 { wornBulgePos = true } else { wornBulgeNeg = true }
         }
         precondition(labTiltPos && labTiltNeg && labBulgePos && labBulgeNeg, "Lab signs did not vary across seeds")
+        precondition(wornBulgePos && wornBulgeNeg, "Old camera curl signs did not vary across seeds")
+        var wornReroll = FilmEdgeDistress.Preset.worn.values(seed: 1)
+        let wornSeed1Bulge = wornReroll.bulge
+        let altWornSeed = (UInt32(2)...50).first { FilmEdgeDistress.wornBulge(seed: $0) != wornSeed1Bulge }!
+        wornReroll.rerollPattern(seed: altWornSeed)
+        precondition(wornReroll.preset == .worn && wornReroll.bulge != wornSeed1Bulge, "Old camera reroll did not update seeded curl")
         // Verify legacy v4 JSON without explicit holeVariation still decodes to 0.5 and matches legacy preset identity.
         let decodedLegacyClean = try JSONDecoder().decode(
             FilmEdgeDistress.self, from: Data(#"{"seed":1,"scratches":0,"edgeFog":0}"#.utf8))
@@ -1300,9 +1313,9 @@ import UniformTypeIdentifiers
             for (gName, cfg) in [
                 ("precise", { (l: inout FilmEdgeLayout) in l.gate = FilmEdgeGate(.precise) }),
                 ("natural", { (l: inout FilmEdgeLayout) in l.gate = FilmEdgeGate(.natural); l.distress.bulge = 1; l.distress.tilt = 2 }),
-                ("loose", { (l: inout FilmEdgeLayout) in l.gate = FilmEdgeGate(.loose); l.distress.bulge = 1; l.distress.tilt = 2 }),
-                ("holga", { (l: inout FilmEdgeLayout) in l.format = .roll120; l.rollFrame = .six6; l.rollGate = .toy; l.gate = FilmEdgeGate(.loose); l.distress.bulge = 1 }),
-                ("hasselblad", { (l: inout FilmEdgeLayout) in l.format = .roll120; l.rollFrame = .six6; l.rollGate = .hasselblad; l.gate = FilmEdgeGate(.loose); l.distress.bulge = 1 }),
+                ("rough", { (l: inout FilmEdgeLayout) in l.gate = FilmEdgeGate(.rough); l.distress.bulge = 1; l.distress.tilt = 2 }),
+                ("holga", { (l: inout FilmEdgeLayout) in l.format = .roll120; l.rollFrame = .six6; l.rollGate = .toy; l.gate = FilmEdgeGate(.rough); l.distress.bulge = 1 }),
+                ("hasselblad", { (l: inout FilmEdgeLayout) in l.format = .roll120; l.rollFrame = .six6; l.rollGate = .hasselblad; l.gate = FilmEdgeGate(.rough); l.distress.bulge = 1 }),
             ] as [(String, (inout FilmEdgeLayout) -> Void)] {
                 var br = recipe
                 br.look.enabled = false
@@ -1432,7 +1445,7 @@ import UniformTypeIdentifiers
             func maxRedDifference(renderer rdr: PhotoRenderer, recipe rcp: EditRecipe) async throws -> Int {
                 let full = try await rdr.renderFilmEdge(rcp, maximum: nil)
                 let fullBytes = pixels8(full)
-                let detail = try await rdr.renderEdgeDetail(rcp, visible: visibleRegion)!
+                let detail = try await rdr.renderDetail(rcp, visible: visibleRegion, longEdge: 1_000_000, includeFinishing: true)!
                 let patchBytes = pixels8(detail.image)
                 let ox = Int((detail.rect.minX * Double(full.width)).rounded())
                 let oy = Int((detail.rect.minY * Double(full.height)).rounded())
@@ -1524,15 +1537,16 @@ import UniformTypeIdentifiers
                     "Burn rerollLeak collided: seed \(prevSeed)->\(burnDice.seed), pos \(prevPos)->\(burnDice.leakPosition)")
             }
 
-            // Default Lab Scan (`scratches = 0.10`, `edgeFog = 0.20`, `printZoom = 0.93`, `scanZoom = 0.90`) must render
-            // clearly visible rebate scratches at 1080 px preview resolution on both RA-4 print and scan across seeds,
-            // as well as on composed B&W/LUT routes.
+            // At the former 10% physical strength, retain the established 1080 px visibility
+            // thresholds across seeds, print/scan and composed B&W. The new default is half as strong.
+            let visibilitySetting = 0.10 + (0.10 - 0.05) * 0.90 / 0.95
             for seed in [UInt32(1), 7, 11] {
                 for edgeType in [FilmEdgeType.negativePrint, .invertedScan] {
                     var withScratch = settled
                     var sel = FilmEdgeSelection(); sel.mode = .manual; sel.manualType = edgeType
                     withScratch.filmEdgeSelection = sel
                     withScratch.filmEdgeLayout = FilmEdgeLayout.newDefault(seed: seed)
+                    withScratch.filmEdgeLayout?.distress.scratches = visibilitySetting
                     withScratch.flags["film_render.grain.active"] = false
                     var withoutScratch = withScratch
                     withoutScratch.filmEdgeLayout?.distress.scratches = 0
@@ -1555,7 +1569,7 @@ import UniformTypeIdentifiers
                     }
                     precondition(
                         visibleScratchPixels >= 15 && peakDelta >= 6,
-                        "Default Lab Scan scratches vanished on \(edgeType) seed=\(seed) at 1080 px: \(visibleScratchPixels) px >= 4/255, peak \(peakDelta)/255")
+                        "Lab Scan scratches vanished at reference strength on \(edgeType) seed=\(seed) at 1080 px: \(visibleScratchPixels) px >= 4/255, peak \(peakDelta)/255")
                 }
             }
             do {
@@ -1563,6 +1577,7 @@ import UniformTypeIdentifiers
                 var sel = FilmEdgeSelection(); sel.mode = .manual; sel.manualType = .negativePrint
                 bwScratch.filmEdgeSelection = sel
                 bwScratch.filmEdgeLayout = FilmEdgeLayout.newDefault(seed: 7)
+                bwScratch.filmEdgeLayout?.distress.scratches = visibilitySetting
                 var bwClean = bwScratch
                 bwClean.filmEdgeLayout?.distress.scratches = 0
                 let pxWith = pixels8(try await renderer.renderFilmEdge(bwScratch, maximum: 1080))
@@ -1576,6 +1591,7 @@ import UniformTypeIdentifiers
                 var selScan = FilmEdgeSelection(); selScan.mode = .manual; selScan.manualType = .invertedScan
                 bwLarge.filmEdgeSelection = selScan
                 bwLarge.filmEdgeLayout = FilmEdgeLayout.newDefault(seed: 1)
+                bwLarge.filmEdgeLayout?.distress.scratches = visibilitySetting
                 var bwLargeClean = bwLarge
                 bwLargeClean.filmEdgeLayout?.distress.scratches = 0
                 let pxLargeWith = pixels8(try await large.renderFilmEdge(bwLarge, maximum: 1080))

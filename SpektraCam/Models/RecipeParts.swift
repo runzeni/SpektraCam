@@ -2,16 +2,18 @@ import CoreGraphics
 import Foundation
 
 /// The parts of an edit that can travel from one photo to another. They follow the process:
-/// the Look is the film, print and effects; Exposure is what was corrected for one negative;
-/// Darkroom is the paper and film edge. Crop and rotation belong to the photograph and
+/// the Look is the film, print, film exposure, tint and effects; Frame is the centered aspect
+/// ratio; Exposure is what was corrected for one negative's scene; Darkroom is the paper,
+/// film edge, distress and date back. Rotation and straighten belong to the photograph and
 /// never travel.
 nonisolated extension EditRecipe {
     enum Part: String, Codable, CaseIterable, Identifiable, Sendable {
-        case look, exposure, darkroom
+        case look, frame, exposure, darkroom
         var id: Self { self }
         var title: String {
             switch self {
             case .look: String(localized: "part.look", defaultValue: "Look")
+            case .frame: String(localized: "part.frame", defaultValue: "Frame")
             case .exposure: String(localized: "part.exposure", defaultValue: "Exposure")
             case .darkroom: String(localized: "part.darkroom", defaultValue: "Darkroom")
             }
@@ -19,13 +21,21 @@ nonisolated extension EditRecipe {
         var detail: String {
             switch self {
             case .look:
-                String(localized: "part.look.detail", defaultValue: "Film, print, contrast, color and effects")
+                String(
+                    localized: "part.look.detail",
+                    defaultValue: "Film, print, film exposure, tint, tone and effects")
+            case .frame:
+                String(
+                    localized: "part.frame.detail",
+                    defaultValue: "Centered aspect ratio")
             case .exposure:
                 String(
                     localized: "part.exposure.detail",
-                    defaultValue: "Exposure and white balance")
+                    defaultValue: "Scene exposure and color temperature")
             case .darkroom:
-                String(localized: "part.darkroom.detail", defaultValue: "Paper, border, film edge and distress")
+                String(
+                    localized: "part.darkroom.detail",
+                    defaultValue: "Paper, border, film edge, distress and date")
             }
         }
     }
@@ -47,6 +57,7 @@ nonisolated extension EditRecipe {
         partVersions: [Part: Int] = [:]
     ) -> EditRecipe {
         let look = parts.contains(.look)
+        let frame = parts.contains(.frame)
         let exposure = parts.contains(.exposure)
         let darkroom = parts.contains(.darkroom)
         let lookVersion = partVersions[.look] ?? 2
@@ -103,7 +114,9 @@ nonisolated extension EditRecipe {
             case .distress: if darkroom { result.distress = source.distress }
             case .dateBack: if darkroom { result.dateBack = source.dateBack?.portableCopy }
             case .appliedFormula: if look { result.appliedFormula = source.appliedFormula }
-            case .crop, .geometry: break  // The photograph's own framing.
+            case .crop:
+                if frame { result.crop = source.crop.portableFrame }
+            case .geometry: break  // The photograph's own orientation and straighten.
             case .version, .upstreamRevision: break  // The caller pastes within one film model.
             }
         }
@@ -121,6 +134,7 @@ nonisolated extension EditRecipe {
     func has(_ part: Part, neutralTemperature: Double? = nil) -> Bool {
         switch part {
         case .look: return true
+        case .frame: return crop.hasPortableFrame
         case .exposure:
             if tone.exposureEV != 0 || source.exposureEV != 0 || source.warmth != 0 { return true }
             guard let temperature else { return false }
@@ -136,7 +150,7 @@ nonisolated extension EditRecipe {
     }
 }
 
-/// A copied look: one whole recipe without its framing. A saved Formula will be this with a name.
+/// A copied look: one whole recipe with portable framing stripped of per-photo pan/rotation.
 nonisolated struct LookClip: Equatable, Sendable {
     let recipe: EditRecipe
     /// The library photo it was copied from, for showing where the look came from.
@@ -144,7 +158,7 @@ nonisolated struct LookClip: Equatable, Sendable {
 
     init(_ recipe: EditRecipe, sourceID: UUID? = nil) {
         var copy = recipe
-        copy.crop = CropSelection()
+        copy.crop = copy.crop.portableFrame
         copy.geometry = ImageGeometry()
         copy.appliedFormula = nil
         copy.dateBack = copy.dateBack?.portableCopy

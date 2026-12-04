@@ -36,6 +36,9 @@ actor FilmRenderResources {
     /// Keep one immutable setup across frames and editor visits; no image buffers live here.
     func pipeline(_ recipe: EditRecipe) throws -> FilmPipeline {
         var key = recipe.processingRecipe
+        key.dateBack = nil
+        key.crop = CropSelection()
+        key.geometry = ImageGeometry()
         key.source = EditRecipe.Source()
         key.temperature = nil
         key.mix = 1

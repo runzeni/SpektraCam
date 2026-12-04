@@ -112,6 +112,8 @@ nonisolated enum SourceImageRenderer {
             min(1, Double(maximum) / max(raw.nativeSize.width, raw.nativeSize.height)))
         let nativeBaseline = raw.baselineExposure
         let nativeLocalToneMap = raw.localToneMapAmount
+        let calibrated = PhotoSource.asShotRAWCalibration(
+            data, baselineExposure: nativeBaseline, localToneMapAmount: nativeLocalToneMap)
         if intent == .sceneLinear {
             raw.baselineExposure = 0
             raw.shadowBias = 0
@@ -119,7 +121,10 @@ nonisolated enum SourceImageRenderer {
             raw.localToneMapAmount = 0
             raw.isGamutMappingEnabled = false
         }
-        return (raw, raw.neutralTemperature, raw.neutralTint, nativeBaseline, nativeLocalToneMap)
+        return (
+            raw, raw.neutralTemperature, raw.neutralTint, calibrated.baselineExposure,
+            calibrated.localToneMapAmount
+        )
     }
 
     static func prepare(
@@ -183,6 +188,7 @@ nonisolated enum SourceImageRenderer {
             guard let output = raw.outputImage else { throw Failure.raw }
             image = output
         } else {
+            let expandHDR = intent == .sceneLinear && recipe.flag("camera.auto_exposure")
             if let renderedSource {
                 image = renderedSource
             } else if let data,
@@ -190,8 +196,8 @@ nonisolated enum SourceImageRenderer {
                     data: data,
                     options: [
                         .applyOrientationProperty: true,
-                        .expandToHDR: intent == .sceneLinear,
-                        .toneMapHDRtoSDR: intent == .developedPhoto && {
+                        .expandToHDR: expandHDR,
+                        .toneMapHDRtoSDR: !expandHDR && {
                             if #available(iOS 18.0, macOS 15.0, *) { return false }
                             return true
                         }(),
@@ -199,11 +205,13 @@ nonisolated enum SourceImageRenderer {
             {
                 // The display thumbnail is 8-bit. Processing decodes original pixels before downsampling.
                 image = PhotoSource.resized(
-                    intent == .developedPhoto ? PhotoSource.toSDR(native) : native,
+                    !expandHDR ? PhotoSource.toSDR(native) : native,
                     maximum: maximum)
             } else {
                 image = CIImage(cgImage: fallback)
-                if intent == .developedPhoto, #available(iOS 18.0, macOS 15.0, *) {
+                if intent == .developedPhoto || !recipe.flag("camera.auto_exposure"),
+                    #available(iOS 18.0, macOS 15.0, *)
+                {
                     let recorded = fallback.contentHeadroom
                     let headroom: Float
                     if recorded > 0 {

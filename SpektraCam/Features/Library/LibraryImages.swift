@@ -199,6 +199,8 @@ actor LibraryImages {
         FilmEdgeRenderer.clearCaches()
     }
     func trimForBackground() async {
+        tail?.task.cancel()
+        tail = nil
         previews.removeAllObjects()
         if lowMemoryDevice { thumbnails.removeAllObjects() }
         Self.clearRenderingContextCaches()

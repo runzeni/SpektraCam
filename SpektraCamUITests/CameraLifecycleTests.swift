@@ -256,6 +256,76 @@ final class CameraLifecycleTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    @MainActor func testCaptureFormatSurvivesRelaunchAndLensFallback() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "io.github.runzeni.spektracam")
+        app.launchArguments = ["--ui-test-library", "--reset-test-library", "--ui-test-camera-demo",
+                               "--ui-test-camera-bayer-hybrid"]
+        func openCamera() {
+            let button = app.buttons["camera.open"]
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            button.tap()
+            XCTAssertTrue(app.buttons["camera.format"].waitForExistence(timeout: 10))
+        }
+        func select(_ title: String) {
+            app.buttons["camera.format"].tap()
+            let option = app.buttons[title]
+            XCTAssertTrue(option.waitForExistence(timeout: 3))
+            option.tap()
+        }
+        app.launch()
+        openCamera()
+        select("HEIC")
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--reset-test-library" }
+        app.launch()
+        openCamera()
+        XCTAssertTrue(app.buttons["camera.format"].label.contains("HEIC"))
+        select("Bayer RAW")
+        app.buttons["camera.lens.13"].tap()
+        XCTAssertTrue(app.buttons["camera.format"].label.contains("HEIC"))
+        app.terminate()
+        app.launch()
+        openCamera()
+        XCTAssertTrue(app.buttons["camera.format"].label.contains("Bayer RAW"))
+        app.buttons["camera.close"].tap()
+        XCTAssertTrue(app.buttons["camera.open"].waitForExistence(timeout: 10))
+
+        // Verify 48 MP resolution choice + ProRAW format survive lens switch and relaunch.
+        let fullApp = XCUIApplication(bundleIdentifier: "io.github.runzeni.spektracam")
+        fullApp.launchArguments = ["--ui-test-library", "--reset-test-library", "--ui-test-camera-demo"]
+        fullApp.launch()
+        XCTAssertTrue(fullApp.buttons["camera.open"].waitForExistence(timeout: 15))
+        fullApp.buttons["camera.open"].tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].waitForExistence(timeout: 10))
+        fullApp.buttons["camera.format"].tap()
+        let upTo48 = fullApp.buttons["Up to 48 MP"]
+        XCTAssertTrue(upTo48.waitForExistence(timeout: 3))
+        upTo48.tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("48 MP"))
+        fullApp.buttons["camera.format"].tap()
+        let heicOpt = fullApp.buttons["HEIC"]
+        XCTAssertTrue(heicOpt.waitForExistence(timeout: 3))
+        heicOpt.tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("HEIC"))
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("48 MP"))
+        // Switch to 12 MP ultra-wide and back to 24 mm primary: 48 MP + HEIC returns.
+        fullApp.buttons["camera.lens.13"].tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("12 MP") || fullApp.buttons["camera.format"].label == "HEIC")
+        fullApp.buttons["camera.lens.24"].tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("HEIC"))
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("48 MP"))
+        // Relaunch retains HEIC + 48 MP.
+        fullApp.terminate()
+        fullApp.launchArguments.removeAll { $0 == "--reset-test-library" }
+        fullApp.launch()
+        XCTAssertTrue(fullApp.buttons["camera.open"].waitForExistence(timeout: 15))
+        fullApp.buttons["camera.open"].tap()
+        XCTAssertTrue(fullApp.buttons["camera.format"].waitForExistence(timeout: 10))
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("HEIC"))
+        XCTAssertTrue(fullApp.buttons["camera.format"].label.contains("48 MP"))
+    }
+
     @MainActor func testBayerHybridLensFlipPreservesRAW() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "io.github.runzeni.spektracam")

@@ -1,4 +1,7 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
+import JavaScriptCore
 
 @main struct RecipeChecks {
     static func main() throws {
@@ -200,19 +203,31 @@ import Foundation
         defaultClean.removeDefaultOverrides()
         precondition(defaultClean.distress == nil)
 
-        // All parts together are the source with the target's framing.
+        // Frame carries only portable centered aspect ratio, never geometry or off-center pan.
+        let frameOnly = target.taking([.frame], from: source, rawTarget: true)
+        precondition(frameOnly.crop == CropSelection(normalizedRect: CropSelection.fullImage, aspect: .cinemaScope, orientation: .automatic),
+            "Frame did not transfer portable centered aspect ratio")
+        precondition(frameOnly.geometry == target.geometry && frameOnly.filmID == target.filmID,
+            "Frame altered geometry or film look")
+
+        // All parts together are the source with portable Frame and the target's geometry.
         var expected = source
-        expected.crop = target.crop
+        expected.crop = source.crop.portableFrame
         expected.geometry = target.geometry
         expected.removeDefaultOverrides()
         precondition(target.taking(Set(Part.allCases), from: source, rawTarget: true) == expected)
-        // The three parts are independent: any order gives the same result.
+        // The four parts are independent: any order gives the same result.
         let stepwise = target.taking([.darkroom], from: source, rawTarget: true)
-            .taking([.exposure], from: source, rawTarget: true).taking([.look], from: source, rawTarget: true)
+            .taking([.exposure], from: source, rawTarget: true)
+            .taking([.frame], from: source, rawTarget: true)
+            .taking([.look], from: source, rawTarget: true)
         precondition(stepwise == expected, "Parts overlap")
 
-        precondition(EditRecipe().has(.look) && !EditRecipe().has(.exposure) && !EditRecipe().has(.darkroom))
-        precondition(source.has(.exposure) && source.has(.darkroom))
+        precondition(EditRecipe().has(.look) && !EditRecipe().has(.frame) && !EditRecipe().has(.exposure) && !EditRecipe().has(.darkroom))
+        precondition(source.has(.frame) && source.has(.exposure) && source.has(.darkroom))
+        var freeCropped = EditRecipe()
+        freeCropped.crop.aspect = .free
+        precondition(!freeCropped.has(.frame), "Freeform crop must not be treated as a portable Frame")
         var balanced = EditRecipe()
         balanced.numbers["enlarger.m_filter_shift"] = 4
         precondition(!balanced.has(.exposure) && balanced.taking([.look], from: balanced, rawTarget: true).numbers["enlarger.m_filter_shift"] == 4,
@@ -223,7 +238,7 @@ import Foundation
         precondition(!warmed.hasEditedLook && warmed.has(.exposure),
             "Warmth belongs to Exposure & WB")
         let clip = LookClip(source)
-        precondition(clip.recipe.crop == CropSelection() && clip.recipe.geometry.isIdentity, "A clip kept framing")
+        precondition(clip.recipe.crop == source.crop.portableFrame && clip.recipe.geometry.isIdentity, "A clip kept non-portable framing")
         precondition(clip.parts == Part.allCases)
         precondition(clip.removingLUTs(source.look.identifiers).recipe.look.first.id == nil)
     }
@@ -257,6 +272,35 @@ import Foundation
         precondition(formula.luts.map(\.name) == ["Warm"], "Only LUTs the look uses are listed")
         precondition(formula.missingLUTs(installed: []).map(\.name) == ["Warm"] && formula.missingLUTs(installed: [lut]).isEmpty)
         precondition((try? Formula(name: " ", parts: [.look], from: edit, luts: [])) == nil, "An empty name was accepted")
+        // Film-speed-safe name conflict disambiguation (_1, _2, ...) and 80-character clamping.
+        let u0 = try Formula.uniqueName("Kodak", existing: [])
+        let u1 = try Formula.uniqueName("Kodak", existing: ["Kodak"])
+        let u2 = try Formula.uniqueName("kodak", existing: ["Kodak", "Kodak_1"])
+        let u3 = try Formula.uniqueName("Kodak_1", existing: ["Kodak", "Kodak_1"])
+        let u4 = try Formula.uniqueName("Portra_400", existing: ["Portra_400"])
+        let u5 = try Formula.uniqueName("Portra_400_1", existing: ["Portra_400", "Portra_400_1"])
+        precondition(u0 == "Kodak" && u1 == "Kodak_1" && u2 == "kodak_2" && u3 == "Kodak_2"
+            && u4 == "Portra_400_1" && u5 == "Portra_400_2")
+        let longName = String(repeating: "A", count: 80)
+        let longUnique = try Formula.uniqueName(longName, existing: [longName])
+        precondition(longUnique.count == 80 && longUnique.hasSuffix("_1"))
+
+        // Frame-only and Look+Frame formulae round-trip cleanly and degrade gracefully on unknown aspect.
+        var framedEdit = edit
+        framedEdit.crop.setAspect(.panorama135, imageAspect: 4.0 / 3.0)
+        let frameOnlyFormula = try Formula(name: "XPan Gate", parts: [.frame], from: framedEdit, luts: references)
+        precondition(frameOnlyFormula.parts == [.frame] && frameOnlyFormula.recipe.crop == CropSelection(aspect: .panorama135))
+        let frameDecoded = try Formula(data: try frameOnlyFormula.data())
+        precondition(frameDecoded == frameOnlyFormula)
+        let lookAndFrame = try Formula(name: "Cine XPan", parts: [.look, .frame], from: framedEdit, luts: references)
+        var futureFrameObj = try JSONSerialization.jsonObject(with: try lookAndFrame.data()) as! [String: Any]
+        var futureFrameRecipe = futureFrameObj["recipe"] as! [String: Any]
+        futureFrameRecipe["crop"] = ["aspect": "65mm · Future", "normalizedRect": [[0, 0], [1, 1]], "orientation": "automatic"]
+        futureFrameObj["recipe"] = futureFrameRecipe
+        let futureFrameDecoded = try Formula(data: try JSONSerialization.data(withJSONObject: futureFrameObj))
+        precondition(futureFrameDecoded.parts == [.look] && futureFrameDecoded.unreadable == ["frame"],
+            "Unknown future CropAspect should degrade only Frame to unreadable")
+
         let lookOnly = try Formula(name: "Look", parts: [.look], from: edit, luts: references)
         precondition(lookOnly.recipe.printLayout == nil && lookOnly.parts == [.look])
         let darkroomOnly = try Formula(name: "Border", parts: [.darkroom], from: edit, luts: references)
@@ -492,6 +536,49 @@ import Foundation
     /// A link carries the whole formula file, including what this build cannot read, and
     /// nothing that is not a formula link is taken for one.
     static func checkFormulaLink() throws {
+        // Registry completeness: append-only wire tables must cover every catalog path, stock, and enum case.
+        precondition(
+            FormulaLink.wireParameters == ParameterDefinition.catalog.map(\.id),
+            "FormulaLink.wireParameters drifted from ParameterDefinition.catalog")
+        precondition(
+            Set(FormulaLink.wireFilms) == Set(FilmStock.films.map(\.id)),
+            "FormulaLink.wireFilms missing or extra film stock")
+        precondition(
+            Set(FormulaLink.wirePrints) == Set(FilmStock.prints.map(\.id)),
+            "FormulaLink.wirePrints missing or extra print stock")
+        for field in ParameterDefinition.catalog where field.defaultChoice != nil {
+            precondition(
+                FormulaLink.wireChoices[field.id] == field.options,
+                "FormulaLink.wireChoices mismatch for \(field.id)")
+        }
+        precondition(Set(FormulaLink.wirePapers) == Set(PrintLayout.Paper.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireBlades) == Set(Easel.Kind.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireEdgeTypes) == Set(FilmEdgeType.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireEdgeFormats) == Set(FilmEdgeLayout.Format.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireFrames35) == Set(FilmEdgeLayout.Frame35.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireSourcePerforations) == Set(FilmEdgeLayout.SourcePerforations.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireRollFrames) == Set(FilmEdgeLayout.RollFrame.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireRollGates) == Set(FilmEdgeLayout.RollGate.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireLeakKinds) == Set(FilmEdgeDistress.LeakKind.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireLeakShapes) == Set(FilmEdgeDistress.LeakShape.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireDateStyles) == Set(DateBackConfig.Style.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireDateContents) == Set(DateBackConfig.ContentMode.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireDualArrangements) == Set(DateBackConfig.DualArrangement.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireLEDTones) == Set(DateBackConfig.LEDTone.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireCorners) == Set(DateBackConfig.Corner.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireVerticalHolds) == Set(DateBackConfig.VerticalHold.allCases.map(\.rawValue)))
+        precondition(Set(FormulaLink.wireAutoboyPhrases) == Set(DateBackConfig.AutoboyPhrase.allCases.map(\.rawValue)))
+        precondition(FormulaLink.wireCropAspects == CropAspect.allCases.map(\.rawValue),
+            "FormulaLink.wireCropAspects drifted from CropAspect.allCases")
+
+        func qrSide(_ text: String, level: String) -> Int? {
+            let filter = CIFilter.qrCodeGenerator()
+            filter.message = Data(text.utf8)
+            filter.correctionLevel = level
+            guard let img = filter.outputImage else { return nil }
+            return Int(img.extent.width) - 2
+        }
+
         var edit = EditRecipe()
         edit.filmID = "fujifilm_c200"
         edit.printID = "fujifilm_crystal_archive_typeii"
@@ -505,27 +592,73 @@ import Foundation
         let file = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .prettyPrinted])
 
         let link = try FormulaLink.url(for: file).absoluteString
-        precondition(link.hasPrefix("https://runzeni.github.io/spektracam/f#1."), "Unexpected link: " + link.prefix(60))
-        precondition(link.utf8.count <= FormulaLink.codeLimit, "A film-edge formula no longer fits a code: \(link.utf8.count)")
-        precondition(link.dropFirst(FormulaLink.page.count + 1).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) },
-            "The formula is not URL-safe")
+        precondition(link.hasPrefix("https://runzeni.github.io/spektracam/f#2."), "Unexpected link: " + link.prefix(60))
+        let base36Payload = link.dropFirst(FormulaLink.page.count + 3)
+        precondition(
+            base36Payload.allSatisfy { $0.isASCII && ($0.isNumber || ("A"..."Z").contains($0)) },
+            "Packing v2 payload must be pure uppercase Base36 (0-9A-Z)")
+        let stdSide = qrSide(link, level: "M") ?? 999
+        precondition(stdSide <= 93, "Standard film-edge formula exceeded coarseSide: \(stdSide)")
+
         func read(_ text: String) -> Data? { try? FormulaLink.file(from: text) }
         let back = try FormulaLink.file(from: "  " + link + "\n")
         let (sent, received) = (try Formula(data: file), try Formula(data: back))
         precondition(sent == received && received.parts == [.look, .darkroom], "A link changed the formula")
         var kept = try JSONSerialization.jsonObject(with: file) as! [String: Any]
-        var stored = kept["recipe"] as! [String: Any]
-        precondition(FormulaLink.framing.allSatisfy { stored[$0] != nil }, "The stored file no longer names its framing")
-        for key in FormulaLink.framing { stored[key] = nil }
-        kept["recipe"] = stored
+        let storedBefore = kept["recipe"] as! [String: Any]
+        precondition(FormulaLink.framing.allSatisfy { storedBefore[$0] != nil }, "The stored file no longer names its framing")
+        FormulaLink.stripNonPortableFraming(&kept)
         let same = try JSONSerialization.jsonObject(with: back) as! NSDictionary
         precondition(same == kept as NSDictionary, "A link dropped fields this build cannot read")
+
+        // Look + Frame (135 Panorama) + Darkroom preserves crop over #2. link & QR.
+        var framedEdit = edit
+        framedEdit.crop.setAspect(.panorama135, imageAspect: 4.0 / 3.0)
+        let framedFormula = try Formula(
+            name: "XPan Strip", note: "Centered 36x13 gate", parts: [.look, .frame, .darkroom],
+            from: framedEdit, luts: [])
+        let framedFile = try framedFormula.data()
+        let framedLink = try FormulaLink.url(for: framedFile).absoluteString
+        let framedBack = try FormulaLink.file(from: framedLink)
+        let framedDecoded = try Formula(data: framedBack)
+        precondition(
+            framedDecoded == framedFormula && framedDecoded.parts == [.look, .frame, .darkroom]
+                && framedDecoded.recipe.crop.aspect == .panorama135,
+            "Frame part did not round-trip over #2. link")
+        var framedExpected = try JSONSerialization.jsonObject(with: framedFile) as! [String: Any]
+        FormulaLink.stripNonPortableFraming(&framedExpected)
+        let framedBackDict = try JSONSerialization.jsonObject(with: framedBack) as! NSDictionary
+        precondition(
+            framedBackDict == (framedExpected as NSDictionary),
+            "Frame formula JSON diverged over #2. link")
+
+        // Case-insensitive Base36 paste tolerance.
+        let lowerBack = try FormulaLink.file(from: link.lowercased())
+        let lowerDict = try JSONSerialization.jsonObject(with: lowerBack) as! NSDictionary
+        precondition(
+            lowerDict == kept as NSDictionary,
+            "Lowercased v2 link did not decode identically")
+
+        // Legacy #1. link backward compatibility.
+        let compactV1 = try JSONSerialization.data(withJSONObject: kept, options: [.sortedKeys])
+        let deflatedV1 = try (compactV1 as NSData).compressed(using: .zlib) as Data
+        let b64V1 = deflatedV1.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let v1Link = FormulaLink.page + "#1." + b64V1
+        let v1Back = try FormulaLink.file(from: v1Link)
+        let v1Formula = try Formula(data: v1Back)
+        let v1Dict = try JSONSerialization.jsonObject(with: v1Back) as! NSDictionary
+        precondition(v1Formula == sent, "Legacy #1. link failed to decode")
+        precondition(v1Dict == kept as NSDictionary)
+
         // The app's own scheme, and the page with a trailing slash or in another case.
         let direct = try FormulaLink.url(for: file, opensApp: true).absoluteString
-        precondition(direct.hasPrefix("spektracam://f#1.") && read(direct) == back)
+        precondition(direct.hasPrefix("spektracam://f#2.") && read(direct) == back)
         let payload = String(link.dropFirst(FormulaLink.page.count))
         precondition(read("https://Runzeni.github.io/SpektraCam/f/" + payload) == back)
         precondition(read("https://runzeni.github.io/spektracam/f/index.html" + payload) == back)
+
         // LUT files never ride in a link.
         let cube = Data("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n".utf8)
         let carried = try FormulaLink.file(from: FormulaLink.url(for: Formula.attaching(file, luts: [(name: "Warm", cube: cube)])).absoluteString)
@@ -535,14 +668,218 @@ import Foundation
         for other in ["https://example.com/f" + payload, "https://runzeni.github.io/", "https://runzeni.github.io/other" + payload, "file:///tmp/a.rnformula", ""] {
             precondition(!FormulaLink.claims(other) && read(other) == nil, "Taken for a formula link: " + other)
         }
-        for broken in ["#1.", "#1.!!!!", "#1.AAAA", "#abc", "#" + payload.dropFirst(4)] {
+        for broken in ["#1.", "#1.!!!!", "#1.AAAA", "#2.", "#2.!!!!", "#2.A", "#2.ZZZZZZZZZZZ", "#abc", "#" + payload.dropFirst(4)] {
             precondition(read(FormulaLink.page + broken) == nil, "A broken link was read: " + broken)
         }
         do {
-            _ = try FormulaLink.file(from: FormulaLink.page + "#2." + payload.dropFirst(3))
+            _ = try FormulaLink.file(from: FormulaLink.page + "#3." + payload.dropFirst(3))
             preconditionFailure("A newer packing was read as if it were known")
         } catch Formula.Failure.newer {}
-        precondition(read(FormulaLink.page + "#1." + String(repeating: "A", count: FormulaLink.limit)) == nil)
-        print("formula link: \(file.count) byte file -> \(link.utf8.count) characters")
+        precondition(read(FormulaLink.page + "#2." + String(repeating: "A", count: FormulaLink.limit)) == nil)
+
+        // Torture test: all 132 catalog params (including ULP slider float & arbitrary Float64) + Dual LUT + Darkroom + DateBack.
+        let lut1 = String(repeating: "a1b2c3d4", count: 8)
+        let lut2 = String(repeating: "f0e1d2c3", count: 8)
+        var torture = EditRecipe()
+        torture.look.mode = .lut
+        torture.look.first = .init(id: lut1, mix: 0.85)
+        torture.look.second = .init(id: lut2, mix: 0.1 + 0.2)  // ULP float: 0.30000000000000004
+        torture.look.effectsStockID = "kodak_portra_800"
+        torture.tone.contrast = 1.14
+        torture.tone.pivot = 0.42
+        torture.tone.shadows = 0.35
+        torture.tone.highlights = -0.45
+        torture.tone.exposureEV = 0.33
+        torture.source = .init(exposureEV: -0.25, warmth: 8.5, tint: -4.2, saturation: 1.08)
+        torture.temperature = 4750
+        for (i, field) in ParameterDefinition.catalog.enumerated() {
+            if let d = field.defaultNumber {
+                torture.numbers[field.id] = i == 0 ? (1.0 / 3.0) : (d + Double((i % 7) + 1) * field.step)
+            } else if let b = field.defaultFlag {
+                torture.flags[field.id] = !b
+            } else if let c = field.defaultChoice, let alt = field.options.first(where: { $0 != c }) {
+                torture.choices[field.id] = alt
+            }
+        }
+        var pl = PrintLayout.enlargerDefault
+        pl.handSet = true; pl.margin = 0.045; pl.easelSeed = 987654321
+        torture.printLayout = pl
+        var fe = FilmEdgeLayout.newDefault(seed: 123456789)
+        fe.distress.apply(.leaky)
+        fe.distress.dust = 0.27
+        torture.filmEdgeLayout = fe
+        torture.filmEdgeSelection = FilmEdgeSelection()
+        var db = DateBackConfig()
+        db.enabled = true; db.dualDateAndCaption = true; db.content = .kanjiYYMMDD
+        db.autoboyPhrase = .seasonsGreeting; db.intensity = 0.35; db.scale = 1.12
+        torture.dateBack = db
+        let tortureFormula = try Formula(
+            name: "Torture 132 · 极限测试",
+            note: "All 132 catalog parameters modified simultaneously + Dual 3D LUTs + custom Darkroom distress + dual Date Back.",
+            parts: [.look, .exposure, .darkroom],
+            from: torture,
+            luts: [
+                .init(id: lut1, name: "Kodak 2383 Print D65", size: 65),
+                .init(id: lut2, name: "Highlight Softness", size: 33),
+            ])
+        let tortureFile = try tortureFormula.data()
+        let tortureLink = try FormulaLink.url(for: tortureFile).absoluteString
+        let tortureBack = try FormulaLink.file(from: tortureLink)
+        var tortureExpected = try JSONSerialization.jsonObject(with: tortureFile) as! [String: Any]
+        FormulaLink.stripNonPortableFraming(&tortureExpected)
+        let tortureBackDict = try JSONSerialization.jsonObject(with: tortureBack) as! [String: Any]
+        if (tortureBackDict as NSDictionary) != (tortureExpected as NSDictionary) {
+            for k in Set(tortureBackDict.keys).union(tortureExpected.keys).sorted() {
+                let a = tortureBackDict[k] as AnyObject?
+                let b = tortureExpected[k] as AnyObject?
+                if !(a?.isEqual(b) ?? (b == nil)) {
+                    print("DIFF root.\(k):")
+                    if let da = a as? [String: Any], let db = b as? [String: Any] {
+                        for rk in Set(da.keys).union(db.keys).sorted() {
+                            let ra = da[rk] as AnyObject?, rb = db[rk] as AnyObject?
+                            if !(ra?.isEqual(rb) ?? (rb == nil)) {
+                                print("  recipe.\(rk):\n    got: \(String(describing: ra))\n    exp: \(String(describing: rb))")
+                            }
+                        }
+                    } else {
+                        print("  got: \(String(describing: a))\n  exp: \(String(describing: b))")
+                    }
+                }
+            }
+            preconditionFailure("132-parameter torture formula did not round-trip bit-exactly")
+        }
+        let tortureSideL = qrSide(tortureLink, level: "L") ?? 999
+        let tortureSideM = qrSide(tortureLink, level: "M") ?? 999
+        precondition(tortureSideL <= 125 && tortureSideM <= 125,
+            "132-parameter torture QR exceeded maxSide (125): L=\(tortureSideL), M=\(tortureSideM)")
+
+        // Unknown future paper enum & unknown part survive #2. round-trip.
+        var futureObj = try JSONSerialization.jsonObject(with: formula.data()) as! [String: Any]
+        var futureParts = futureObj["parts"] as! [String: Any]
+        futureParts["framing"] = 1
+        futureObj["parts"] = futureParts
+        var futureRecipe = futureObj["recipe"] as! [String: Any]
+        var futurePL = futureRecipe["printLayout"] as! [String: Any]
+        futurePL["paper"] = "sixteenByTwenty"
+        futureRecipe["printLayout"] = futurePL
+        futureObj["recipe"] = futureRecipe
+        let futureFile = try JSONSerialization.data(withJSONObject: futureObj, options: [.sortedKeys])
+        let futureLink = try FormulaLink.url(for: futureFile).absoluteString
+        let futureBack = try FormulaLink.file(from: futureLink)
+        let futureDecoded = try Formula(data: futureBack)
+        precondition(futureDecoded.parts == [.look] && futureDecoded.unreadable == ["darkroom", "framing"],
+            "Future paper/part formula did not preserve partial compatibility over #2.")
+
+        // Partial handcrafted v1.0 JSON round-trips losslessly.
+        let v1Handcrafted = Data("""
+        {
+          "created": "2026-11-20T00:00:00Z",
+          "format": 1,
+          "id": "11111111-1111-1111-1111-111111111111",
+          "luts": [],
+          "name": "v1 Exposure Only",
+          "note": "",
+          "parts": { "exposure": 1 },
+          "recipe": {
+            "numbers": { "enlarger.y_filter_shift": 12 },
+            "source": { "exposureEV": 0, "saturation": 1, "tint": -8, "warmth": 0 },
+            "version": 5
+          }
+        }
+        """.utf8)
+        let v1HandcraftedLink = try FormulaLink.url(for: v1Handcrafted).absoluteString
+        let v1HandcraftedBack = try FormulaLink.file(from: v1HandcraftedLink)
+        let v1HandcraftedBackDict = try JSONSerialization.jsonObject(with: v1HandcraftedBack) as! NSDictionary
+        let v1HandcraftedExpectedDict = try JSONSerialization.jsonObject(with: v1Handcrafted) as! NSDictionary
+        precondition(
+            v1HandcraftedBackDict == v1HandcraftedExpectedDict,
+            "Partial handcrafted JSON did not round-trip identically")
+
+        // Swift <-> Site/f/index.html JavaScriptCore parity verification.
+        try checkWebDecoderParity(links: [
+            ("cjk+futureField", link),
+            ("framedXPan", framedLink),
+            ("torture132", tortureLink),
+            ("futurePaper+part", futureLink),
+            ("v1Handcrafted", v1HandcraftedLink),
+        ])
+
+        print(
+            "formula link #2: \(file.count) B file -> \(link.utf8.count) chars (QR M=\(stdSide)); "
+                + "torture132 -> \(tortureLink.utf8.count) chars (QR L=\(tortureSideL), M=\(tortureSideM))"
+        )
+    }
+
+    /// Evaluates Site/f/index.html's actual JS decoder inside JavaScriptCore to verify 1:1 registry
+    /// and `.rnformula` JSON parity with Swift's `FormulaLink`.
+    static func checkWebDecoderParity(links: [(String, String)]) throws {
+        let htmlURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Site/f/index.html")
+        let html = try String(contentsOf: htmlURL, encoding: .utf8)
+        guard let openTag = html.range(of: "<script>"),
+            let closeTag = html.range(of: "</script>", range: openTag.upperBound..<html.endIndex)
+        else { preconditionFailure("Could not locate <script> in Site/f/index.html") }
+        let script = String(html[openTag.upperBound..<closeTag.lowerBound])
+
+        let ctx = JSContext()!
+        var jsError: String?
+        ctx.exceptionHandler = { _, exc in jsError = exc?.toString() ?? "JS exception" }
+        ctx.evaluateScript(script)
+        precondition(jsError == nil, "Site/f/index.html script failed to evaluate: \(jsError ?? "")")
+
+        func jsArray(_ name: String) -> [String] {
+            let val = ctx.evaluateScript("JSON.stringify(\(name))")!.toString()!
+            return (try! JSONSerialization.jsonObject(with: Data(val.utf8)) as! [String])
+        }
+        precondition(jsArray("WIRE_FILMS") == FormulaLink.wireFilms, "Site WIRE_FILMS mismatch")
+        precondition(jsArray("WIRE_PRINTS") == FormulaLink.wirePrints, "Site WIRE_PRINTS mismatch")
+        precondition(jsArray("WIRE_PARAMS") == FormulaLink.wireParameters, "Site WIRE_PARAMS mismatch")
+        precondition(jsArray("WIRE_PAPERS") == FormulaLink.wirePapers, "Site WIRE_PAPERS mismatch")
+        precondition(jsArray("WIRE_ORIENTATIONS") == FormulaLink.wireOrientations, "Site WIRE_ORIENTATIONS mismatch")
+        precondition(jsArray("WIRE_BLADES") == FormulaLink.wireBlades, "Site WIRE_BLADES mismatch")
+        precondition(jsArray("WIRE_EDGE_MODES") == FormulaLink.wireEdgeModes, "Site WIRE_EDGE_MODES mismatch")
+        precondition(jsArray("WIRE_EDGE_TYPES") == FormulaLink.wireEdgeTypes, "Site WIRE_EDGE_TYPES mismatch")
+        precondition(jsArray("WIRE_EDGE_FORMATS") == FormulaLink.wireEdgeFormats, "Site WIRE_EDGE_FORMATS mismatch")
+        precondition(jsArray("WIRE_FRAMES35") == FormulaLink.wireFrames35, "Site WIRE_FRAMES35 mismatch")
+        precondition(jsArray("WIRE_SOURCE_PERFORATIONS") == FormulaLink.wireSourcePerforations, "Site WIRE_SOURCE_PERFORATIONS mismatch")
+        precondition(jsArray("WIRE_ROLL_FRAMES") == FormulaLink.wireRollFrames, "Site WIRE_ROLL_FRAMES mismatch")
+        precondition(jsArray("WIRE_ROLL_GATES") == FormulaLink.wireRollGates, "Site WIRE_ROLL_GATES mismatch")
+        precondition(jsArray("WIRE_LEAK_KINDS") == FormulaLink.wireLeakKinds, "Site WIRE_LEAK_KINDS mismatch")
+        precondition(jsArray("WIRE_LEAK_SHAPES") == FormulaLink.wireLeakShapes, "Site WIRE_LEAK_SHAPES mismatch")
+        precondition(jsArray("WIRE_DATE_STYLES") == FormulaLink.wireDateStyles, "Site WIRE_DATE_STYLES mismatch")
+        precondition(jsArray("WIRE_DATE_CONTENTS") == FormulaLink.wireDateContents, "Site WIRE_DATE_CONTENTS mismatch")
+        precondition(jsArray("WIRE_DUAL_ARRANGEMENTS") == FormulaLink.wireDualArrangements, "Site WIRE_DUAL_ARRANGEMENTS mismatch")
+        precondition(jsArray("WIRE_LED_TONES") == FormulaLink.wireLEDTones, "Site WIRE_LED_TONES mismatch")
+        precondition(jsArray("WIRE_CORNERS") == FormulaLink.wireCorners, "Site WIRE_CORNERS mismatch")
+        precondition(jsArray("WIRE_VERTICAL_HOLDS") == FormulaLink.wireVerticalHolds, "Site WIRE_VERTICAL_HOLDS mismatch")
+        precondition(jsArray("WIRE_AUTOBOY_PHRASES") == FormulaLink.wireAutoboyPhrases, "Site WIRE_AUTOBOY_PHRASES mismatch")
+        precondition(jsArray("WIRE_CROP_ASPECTS") == FormulaLink.wireCropAspects, "Site WIRE_CROP_ASPECTS mismatch")
+        let jsChoicesStr = ctx.evaluateScript("JSON.stringify(WIRE_CHOICES)")!.toString()!
+        let jsChoices = try JSONSerialization.jsonObject(with: Data(jsChoicesStr.utf8)) as! [String: [String]]
+        precondition(jsChoices == FormulaLink.wireChoices, "Site WIRE_CHOICES mismatch")
+
+        for (label, link) in links {
+            let swiftData = try FormulaLink.file(from: link)
+            let swiftDict = try JSONSerialization.jsonObject(with: swiftData) as! NSDictionary
+            let payload = String(link.split(separator: "#")[1].dropFirst(2))
+            ctx.setObject(payload, forKeyedSubscript: "__payload" as NSString)
+            let wireJSON = ctx.evaluateScript("JSON.stringify(Array.from(decodeBase36(__payload)))")!.toString()!
+            precondition(jsError == nil, "JS decodeBase36 threw on \(label): \(jsError ?? "")")
+            let wireInts = try JSONSerialization.jsonObject(with: Data(wireJSON.utf8)) as! [Int]
+            let wireBytes = wireInts.map { UInt8($0) }
+            let rawTLV: Data
+            if wireBytes[0] == 0 {
+                rawTLV = Data(wireBytes.dropFirst())
+            } else {
+                precondition(wireBytes[0] == 1, "Unexpected compression mode on \(label)")
+                rawTLV = try (Data(wireBytes.dropFirst()) as NSData).decompressed(using: .zlib) as Data
+            }
+            ctx.setObject(rawTLV.map { Int($0) }, forKeyedSubscript: "__raw" as NSString)
+            let decodedStr = ctx.evaluateScript("JSON.stringify(unpackV2(new Uint8Array(__raw)))")!.toString()!
+            precondition(jsError == nil, "JS unpackV2 threw on \(label): \(jsError ?? "")")
+            let jsDict = try JSONSerialization.jsonObject(with: Data(decodedStr.utf8)) as! NSDictionary
+            precondition(jsDict == swiftDict, "Site/f/index.html JS output diverged from Swift on \(label)")
+        }
     }
 }

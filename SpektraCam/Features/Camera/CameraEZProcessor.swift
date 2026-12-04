@@ -4,99 +4,136 @@ import Foundation
 nonisolated enum CameraEZSettings {
     static let enabledKey = "camera.ezEnabled"
     static let formulaIDKey = "camera.ezFormulaID"
+    static let applyFrameKey = "camera.ezApplyFrame"
     static let applyDarkroomKey = "camera.ezApplyDarkroom"
+    static let applyDarkroomMigratedKey = "camera.ezApplyDarkroom.defaultOnV2"
     static let storageKey = "camera.ezStorage"
-    static let qualityKey = "camera.ezQuality"
+    static let sizeTierKey = "camera.ezSizeTier"
+
+    private static let registeredLock = NSLock()
+    nonisolated(unsafe) private static var registeredInstances: Set<ObjectIdentifier> = []
+
+    static func registerDefaults(in defaults: UserDefaults = .standard) {
+        let shouldRegister = registeredLock.withLock {
+            registeredInstances.insert(ObjectIdentifier(defaults)).inserted
+        }
+        if shouldRegister {
+            defaults.register(defaults: [
+                applyFrameKey: true,
+                applyDarkroomKey: true,
+            ])
+        }
+        if !defaults.bool(forKey: applyDarkroomMigratedKey) {
+            defaults.set(true, forKey: applyDarkroomMigratedKey)
+            defaults.removeObject(forKey: applyDarkroomKey)
+        }
+    }
 
     enum Storage: String, CaseIterable, Identifiable, Sendable {
-        case keepInLibrary = "keep"
         case photosOnly = "photos_only"
+        case appOnly = "app_only"
+        case both = "keep"
         var id: Self { self }
         var title: String {
             switch self {
-            case .keepInLibrary:
-                String(localized: "camera.ez.storage.keep", defaultValue: "Keep negative in Library")
             case .photosOnly:
-                String(localized: "camera.ez.storage.photos_only", defaultValue: "Export to Photos only")
+                String(localized: "camera.ez.storage.photos_only", defaultValue: "Only save to Photos")
+            case .appOnly:
+                String(localized: "camera.ez.storage.app_only", defaultValue: "Save to App")
+            case .both:
+                String(localized: "camera.ez.storage.both", defaultValue: "Both")
+            }
+        }
+        init?(storedValue: String) {
+            if storedValue == "both" {
+                self = .both
+            } else {
+                self.init(rawValue: storedValue)
             }
         }
     }
 
-    enum ExportQuality: String, CaseIterable, Identifiable, Sendable {
-        case full, high, low
-        var id: Self { self }
-        var title: String {
-            switch self {
-            case .full: String(localized: "camera.ez.quality.full", defaultValue: "Full (12 MP)")
-            case .high: String(localized: "camera.ez.quality.high", defaultValue: "High (3072 px)")
-            case .low: String(localized: "camera.ez.quality.low", defaultValue: "Low (2048 px)")
-            }
-        }
-        var exportSize: PhotoExporter.Size {
-            switch self {
-            case .full: .original
-            case .high: .longEdge(3072)
-            case .low: .longEdge(2048)
-            }
-        }
-        var jpegQuality: Double {
-            switch self {
-            case .full: 1.0
-            case .high: 0.94
-            case .low: 0.86
-            }
-        }
+    static var defaultApplyFrame: Bool {
+        registerDefaults()
+        return UserDefaults.standard.object(forKey: applyFrameKey) as? Bool ?? true
     }
-
     static var defaultApplyDarkroom: Bool {
-        UserDefaults.standard.object(forKey: applyDarkroomKey) as? Bool ?? true
+        registerDefaults()
+        return UserDefaults.standard.object(forKey: applyDarkroomKey) as? Bool ?? true
     }
     static var defaultStorage: Storage {
-        UserDefaults.standard.string(forKey: storageKey).flatMap(Storage.init(rawValue:)) ?? .keepInLibrary
+        UserDefaults.standard.string(forKey: storageKey).flatMap(Storage.init(storedValue:)) ?? .both
     }
-    static var defaultQuality: ExportQuality {
-        UserDefaults.standard.string(forKey: qualityKey).flatMap(ExportQuality.init(rawValue:)) ?? .full
+    static var defaultSizeTier: PhotoExporter.SizeTier {
+        if let stored = UserDefaults.standard.string(forKey: sizeTierKey),
+           let tier = PhotoExporter.SizeTier(rawValue: stored) {
+            return tier
+        }
+        UserDefaults.standard.removeObject(forKey: "camera.ezQuality")
+        return .large
     }
 
     /// Recipe tailored for Camera EZ instant development: forces As-Shot exposure calibration
-    /// and optionally omits Darkroom finishing when the user disables it.
+    /// and selectively applies portable Frame and Darkroom parts according to EZ toggles.
     static func ezRecipe(
-        from formula: Formula, applyDarkroom: Bool, imageSize: CGSize? = nil
+        from formula: Formula, applyFrame: Bool = true, applyDarkroom: Bool,
+        rawTarget: Bool = true, imageSize: CGSize? = nil
     ) -> EditRecipe {
-        var recipe = formula.applied(to: EditRecipe(), rawTarget: true)
+        var allowed: Set<EditRecipe.Part> = [.look, .exposure]
+        if applyFrame { allowed.insert(.frame) }
+        if applyDarkroom { allowed.insert(.darkroom) }
+        var recipe = formula.applied(to: EditRecipe(), parts: allowed, rawTarget: rawTarget)
         recipe.flags["camera.auto_exposure"] = false
-        if !applyDarkroom {
-            recipe.printLayout = nil
-            recipe.filmEdgeSelection = nil
-            recipe.filmEdgeLayout = nil
-            recipe.distress = nil
-            recipe.dateBack = nil
-        }
         if let imageSize, imageSize.width > 0, imageSize.height > 0 {
             recipe.constrainFilmEdgeCrop(imageSize: imageSize)
+        }
+        if recipe.appliedFormula != nil {
+            let digest = recipe.formulaStateDigest
+            recipe.appliedFormula?.baseDigest = digest
         }
         return recipe
     }
 
-    /// Physical viewfinder brightline aspect ratio when EZ Mode + Apply Darkroom specify a film gate.
-    static func brightlineAspect(for formula: Formula?, applyDarkroom: Bool) -> Double? {
-        guard applyDarkroom, let formula, formula.parts.contains(.darkroom),
+    /// Physical viewfinder brightline aspect ratio when EZ Mode specifies a film gate,
+    /// portable Frame aspect ratio, or full-bleed fixed Clean Print paper ratio.
+    static func brightlineAspect(
+        for formula: Formula?, applyFrame: Bool = true, applyDarkroom: Bool
+    ) -> Double? {
+        guard let formula else { return nil }
+        if applyDarkroom, formula.parts.contains(.darkroom),
             let edge = formula.recipe.filmEdgeLayout
-        else { return nil }
-        switch edge.format {
-        case .film35:
-            switch edge.frame35 {
-            case .full: return 36.0 / 24.0
-            case .half: return 18.0 / 24.0
-            }
-        case .roll120:
-            switch edge.rollFrame {
-            case .six45: return 56.0 / 41.5
-            case .six6: return 1.0
-            case .six7: return 70.0 / 56.0
-            case .six9: return 84.0 / 56.0
+        {
+            switch edge.format {
+            case .film35:
+                switch edge.frame35 {
+                case .full: return 36.0 / 24.0
+                case .half: return 18.0 / 24.0
+                case .panorama: return 36.0 / 13.0
+                }
+            case .roll120:
+                switch edge.rollFrame {
+                case .six45: return 56.0 / 41.5
+                case .six6: return 1.0
+                case .six7: return 70.0 / 56.0
+                case .six9: return 84.0 / 56.0
+                }
             }
         }
+        if applyFrame, formula.parts.contains(.frame),
+            formula.recipe.crop.hasPortableFrame,
+            let ratio = formula.recipe.crop.aspect.ratio(imageAspect: 4.0 / 3.0)
+        {
+            let longOverShort = Double(max(ratio, 1.0 / ratio))
+            return abs(longOverShort - 4.0 / 3.0) < 1e-3 ? nil : longOverShort
+        }
+        if applyDarkroom, formula.parts.contains(.darkroom),
+            let layout = formula.recipe.printLayout, layout.fill,
+            let s2l = layout.paper.shortToLong
+        {
+            let longOverShort = 1.0 / s2l
+            return abs(longOverShort - 4.0 / 3.0) < 1e-3 ? nil : longOverShort
+        }
+        return nil
     }
 }
 
@@ -107,17 +144,22 @@ actor CameraEZProcessor {
     func enqueue(
         photo: LibraryPhoto,
         formula: Formula,
+        applyFrame: Bool = true,
         applyDarkroom: Bool,
         storage: CameraEZSettings.Storage,
-        quality: CameraEZSettings.ExportQuality,
-        library: PhotoLibrary
+        sizeTier: PhotoExporter.SizeTier,
+        library: PhotoLibrary,
+        onComplete: (@MainActor @Sendable () -> Void)? = nil
     ) {
         let previous = tail
         let job = Task {
             await previous?.value
             await process(
-                photo: photo, formula: formula, applyDarkroom: applyDarkroom,
-                storage: storage, quality: quality, library: library)
+                photo: photo, formula: formula, applyFrame: applyFrame,
+                applyDarkroom: applyDarkroom, storage: storage, sizeTier: sizeTier, library: library)
+            if let onComplete {
+                await MainActor.run { onComplete() }
+            }
         }
         tail = job
     }
@@ -125,14 +167,20 @@ actor CameraEZProcessor {
     private func process(
         photo: LibraryPhoto,
         formula: Formula,
+        applyFrame: Bool,
         applyDarkroom: Bool,
         storage: CameraEZSettings.Storage,
-        quality: CameraEZSettings.ExportQuality,
+        sizeTier: PhotoExporter.SizeTier,
         library: PhotoLibrary
     ) async {
         let size = CGSize(width: photo.metadata.width, height: photo.metadata.height)
         let recipe = CameraEZSettings.ezRecipe(
-            from: formula, applyDarkroom: applyDarkroom, imageSize: size)
+            from: formula, applyFrame: applyFrame, applyDarkroom: applyDarkroom,
+            rawTarget: photo.isRAW, imageSize: size)
+        if storage == .appOnly {
+            try? await library.finishEditing(photo.id, recipe: recipe)
+            return
+        }
         let (directory, luts, resources, sourceURL) = await MainActor.run {
             (
                 Bundle.main.resourceURL!,
@@ -148,21 +196,20 @@ actor CameraEZProcessor {
             date: photo.date, metadata: photo.metadata)
         do {
             let exportedURL = try await exporter.export(
-                item, size: quality.exportSize, format: .jpeg, quality: quality.jpegQuality)
+                item, size: sizeTier.exportSize, format: .jpeg, quality: sizeTier.ezJPEGQuality)
             defer { try? FileManager.default.removeItem(at: exportedURL) }
             let skipSystemPhotos = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--ui-test-") }
             if !skipSystemPhotos {
                 try await PhotoLibraryWriter.save(exportedURL)
             }
-            if storage == .keepInLibrary {
+            if storage == .both {
                 try await library.finishEditing(photo.id, recipe: recipe)
             } else {
                 try? await library.purge([photo.id])
             }
         } catch {
-            if storage == .keepInLibrary {
-                try? await library.finishEditing(photo.id, recipe: recipe)
-            }
+            // If saving to Apple Photos fails (e.g. denied permission), preserve the shot in App Library.
+            try? await library.finishEditing(photo.id, recipe: recipe)
         }
     }
 }

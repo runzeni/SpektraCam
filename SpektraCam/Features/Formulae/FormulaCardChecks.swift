@@ -35,7 +35,24 @@ import UIKit
         }.cgImage
     }
 
+    private static func cornerRGB(_ image: UIImage) -> (Int, Int, Int)? {
+        guard let cg = image.cgImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(
+            data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        // Sample top-left pixel (4, 4) via 1x1 crop
+        guard let crop = cg.cropping(to: CGRect(x: 4, y: 4, width: 1, height: 1)) else { return nil }
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (Int(px[0]), Int(px[1]), Int(px[2]))
+    }
+
     private static func check(_ library: PhotoLibrary, folder: URL, report: inout [String: Any]) async throws {
+        try require(FormulaCardFont.isInterAvailable, "Bundled Inter-VF.ttf font was not registered")
+
         var look = EditRecipe()
         look.filmID = "fujifilm_c200"
         look.printID = "fujifilm_crystal_archive_typeii"
@@ -49,21 +66,93 @@ import UIKit
         var bordered = look
         bordered.printLayout = PrintLayout.enlargerDefault
         bordered.filmEdgeLayout = FilmEdgeLayout.newDefault()
-        let formulae = [
-            try Formula(name: "Tungsten night", note: "f/8 · 1/60, corner shop", parts: [.look, .exposure], from: look, luts: []),
-            try Formula(name: "Contact strip", parts: [.look, .darkroom], from: bordered, luts: []),
+
+        // 132-parameter + Dual-LUT + Darkroom + DateBack torture formula
+        let lut1 = String(repeating: "a1b2c3d4", count: 8)
+        let lut2 = String(repeating: "f0e1d2c3", count: 8)
+        var torture = bordered
+        torture.look.mode = .lut
+        torture.look.first = .init(id: lut1, mix: 0.85)
+        torture.look.second = .init(id: lut2, mix: 0.45)
+        torture.look.effectsStockID = "kodak_portra_800"
+        for (i, field) in ParameterDefinition.catalog.enumerated() {
+            if let d = field.defaultNumber {
+                torture.numbers[field.id] = d + Double((i % 7) + 1) * field.step
+            } else if let b = field.defaultFlag {
+                torture.flags[field.id] = !b
+            } else if let c = field.defaultChoice, let alt = field.options.first(where: { $0 != c }) {
+                torture.choices[field.id] = alt
+            }
+        }
+        var db = DateBackConfig()
+        db.enabled = true; db.dualDateAndCaption = true; db.content = .kanjiYYMMDD
+        db.autoboyPhrase = .seasonsGreeting; db.intensity = 0.35; db.scale = 1.12
+        torture.dateBack = db
+
+        var framed = look
+        framed.crop.setAspect(.panorama135, imageAspect: 4.0 / 3.0)
+
+        let savedFormulae = [
+            try Formula(
+                name: "Tungsten night",
+                note: "f/8 · 1/60, corner shop under sodium streetlamps with warm highlight rolloff.",
+                parts: [.look, .exposure], from: look, luts: []),
+            try Formula(
+                name: "XPan Borderless",
+                note: "Centered 135 panorama frame without film edge.",
+                parts: [.look, .frame], from: framed, luts: []),
+            try Formula(
+                name: "Contact strip",
+                note: "Enlarger 5×7 print on F·CA II with natural gate and lab-scan handling.",
+                parts: [.look, .darkroom], from: bordered, luts: []),
+            try Formula(
+                name: "Torture 132",
+                note: "All 132 catalog parameters modified + dual 3D LUTs + film edge + dual LED date back.",
+                parts: [.look, .exposure, .darkroom], from: torture,
+                luts: [
+                    .init(id: lut1, name: "Kodak 2383 Print D65", size: 65),
+                    .init(id: lut2, name: "Highlight Softness", size: 33),
+                ]),
         ]
         var links: [String: String] = [:]
         var sizes: [String: Any] = [:]
-        for formula in formulae {
+
+        // Verify all 6 Built-in starter formulae generate valid scannable QR codes via linkSourceData(for:).
+        for builtIn in BuiltInFormulae.all {
+            let stored = try library.formulae.linkSourceData(for: builtIn)
+            let link = try FormulaLink.url(for: stored).absoluteString
+            let code = FormulaCode(link)
+            try require(code != nil, "Built-in \(builtIn.name): failed to generate FormulaCode")
+            let card = FormulaCard(
+                name: builtIn.name, note: builtIn.note, process: FormulaProcess(builtIn, luts: library.luts),
+                code: code, photo: nil)
+            guard let image = card.image(), let png = image.pngData() else {
+                throw Failed(description: "Built-in \(builtIn.name): card did not render")
+            }
+            let read = try Formula(data: FormulaCode.file(inImage: png))
+            try require(read == builtIn, "Built-in \(builtIn.name): card QR read back another formula")
+            if builtIn.name == "Autoboy '98 QD" {
+                try png.write(to: folder.appendingPathComponent("BuiltIn-Autoboy-98-QD.png"), options: .atomic)
+                sizes["BuiltIn-Autoboy-98-QD"] = [
+                    "modules": code!.side, "characters": link.utf8.count,
+                    "pixelsPerModule": FormulaCodeView.pitch(code!, side: FormulaCard.codeSide, pixelScale: FormulaCard.exportScale)
+                        * FormulaCard.exportScale,
+                ]
+            }
+        }
+
+        for formula in savedFormulae {
             try await library.formulae.save(formula)
-            let stored = try Data(contentsOf: library.formulae.fileURL(formula.id))
+            let stored = try library.formulae.linkSourceData(for: formula)
             let link = try FormulaLink.url(for: stored).absoluteString
             links[formula.name] = link
             let code = FormulaCode(link)
             try require(code != nil, formula.name + ": the link does not fit a code")
             var picture: UIImage?
-            if let photo = library.photos.first, let preview = library.preview(photo, applying: formula) {
+            if let photo = library.photos.first,
+               formula.problem(luts: library.luts) == nil,
+               let preview = library.preview(photo, applying: formula)
+            {
                 picture = UIImage(cgImage: try await library.images.image(preview, thumbnail: false))
             }
             for (suffix, photo) in [("", nil), ("-photo", picture)] where suffix.isEmpty || photo != nil {
@@ -76,6 +165,11 @@ import UIKit
                 try require(
                     image.size.width * image.scale == 1080 && image.size.height * image.scale == 1350,
                     "The card is not 1080 × 1350")
+                if let rgb = cornerRGB(image) {
+                    try require(
+                        abs(rgb.0 - 247) <= 2 && abs(rgb.1 - 246) <= 2 && abs(rgb.2 - 241) <= 2,
+                        "Card paper ground did not match #F7F6F1: \(rgb)")
+                }
                 try png.write(to: folder.appendingPathComponent(formula.name + suffix + ".png"), options: .atomic)
                 // The saved picture, through the same reader an import uses.
                 let read = try Formula(data: FormulaCode.file(inImage: png))
@@ -93,7 +187,10 @@ import UIKit
                 if let jpeg = image.jpegData(compressionQuality: 0.5), (try? FormulaCode.file(inImage: jpeg)) == stored.linked {
                     reads.append("JPEG 50 %")
                 }
-                try require(reads.contains("720 px") && reads.contains("JPEG 50 %"), formula.name + suffix + ": only read at " + reads.joined(separator: ", "))
+                let needs540 = code!.side <= FormulaCode.coarseSide
+                try require(
+                    reads.contains("720 px") && reads.contains("JPEG 50 %") && (!needs540 || reads.contains("540 px")),
+                    formula.name + suffix + ": only read at " + reads.joined(separator: ", "))
                 sizes[formula.name + suffix] = [
                     "modules": code!.side, "characters": link.utf8.count, "alsoReadAt": reads,
                     "pixelsPerModule": FormulaCodeView.pitch(code!, side: FormulaCard.codeSide, pixelScale: FormulaCard.exportScale)

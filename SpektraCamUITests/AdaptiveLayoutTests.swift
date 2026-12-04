@@ -62,6 +62,15 @@ final class AdaptiveLayoutTests: XCTestCase {
         app.buttons["crop.done"].tap()
         app.buttons["editor.export"].tap()
         XCTAssertTrue(app.buttons["darkroom.export"].waitForExistence(timeout: 10))
+        let darkroomBack = app.buttons["darkroom.back"]
+        let loupeToggle = app.buttons["darkroom.loupe.toggle"]
+        if darkroomBack.exists && loupeToggle.exists && darkroomBack.frame.maxY <= loupeToggle.frame.minY + 4 {
+            XCTAssertEqual(darkroomBack.frame.midX, loupeToggle.frame.midX, accuracy: 2)
+            let darkroomExpand = app.buttons["darkroom.expand"]
+            if darkroomExpand.exists {
+                XCTAssertEqual(app.buttons["camera.open"].frame.maxX - 18, darkroomExpand.frame.midX, accuracy: 2)
+            }
+        }
         capture(app, prefix + "darkroom")
         app.buttons["darkroom.filmEdge"].tap()
         sleep(3)
@@ -106,6 +115,13 @@ final class AdaptiveLayoutTests: XCTestCase {
             XCTAssertEqual(exposure.midX, shutter.frame.midX, accuracy: 2)
             XCTAssertLessThanOrEqual(exposure.width, 260)
         }
+
+        let ez = app.buttons["camera.ez"]
+        XCTAssertTrue(ez.exists)
+        XCTAssertEqual(ez.frame.width, 44, accuracy: 2)
+        XCTAssertEqual(ez.frame.height, 44, accuracy: 2)
+        XCTAssertLessThanOrEqual(ez.frame.maxX, finderFrame.maxX + 2)
+        XCTAssertGreaterThanOrEqual(ez.frame.minY, finderFrame.minY - 2)
 
         // Flash has two states and starts off.
         let flash = app.buttons["camera.flash"]
@@ -252,6 +268,9 @@ final class AdaptiveLayoutTests: XCTestCase {
         let pills = ["exposure", "liftGain", "color"].map { app.buttons["adjust.section." + $0].frame }
         XCTAssertEqual(pills.map(\.minX), pills.map(\.minX).sorted())
         XCTAssertLessThan(pills[0].maxY, slider.frame.minY)
+        let info = app.buttons["editor.info"].frame
+        XCTAssertEqual(info.minX, app.buttons["editor.monochrome"].frame.minX, accuracy: 2)
+        XCTAssertEqual(info.maxX, app.buttons["editor.compare"].frame.maxX, accuracy: 2)
         tour(app, prefix: "wide-")
     }
 
@@ -266,6 +285,25 @@ final class AdaptiveLayoutTests: XCTestCase {
         XCTAssertEqual(tools.map(\.minX), tools.map(\.minX).sorted())
         XCTAssertTrue(app.buttons["editor.expand"].exists)
         XCTAssertGreaterThan(slider.frame.minY, app.images["Edited photo"].frame.minY)
+        let info = app.buttons["editor.info"].frame
+        let monochrome = app.buttons["editor.monochrome"].frame
+        let compare = app.buttons["editor.compare"].frame
+        let expand = app.buttons["editor.expand"].frame
+        let controls = app.scrollViews["editor.controls"].frame
+        XCTAssertEqual(info.minX, monochrome.minX, accuracy: 2)
+        XCTAssertEqual(info.maxX, compare.maxX, accuracy: 2)
+        XCTAssertEqual(info.maxX - 18, expand.midX, accuracy: 2)
+        XCTAssertEqual(expand.width, 44, accuracy: 2)
+        XCTAssertEqual(info.minX, controls.minX, accuracy: 2)
+        XCTAssertEqual(info.maxX, controls.maxX, accuracy: 2)
+        let back = app.buttons["editor.back"].frame
+        let camera = app.buttons["camera.open"].frame
+        if back.maxY <= info.minY + 4 {
+            XCTAssertEqual(back.minX, info.minX, accuracy: 2)
+            XCTAssertEqual(back.midX, monochrome.midX, accuracy: 2)
+            XCTAssertEqual(camera.maxX, info.maxX, accuracy: 2)
+            XCTAssertEqual(camera.midX, compare.midX, accuracy: 2)
+        }
         tour(app, prefix: "tall-")
     }
 }

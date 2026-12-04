@@ -402,7 +402,7 @@ inline float edge_dust(float2 px,constant float4 *e){
 }
 // (cyan, magenta, yellow) dye removal in .xyz and scatter in .w.
 inline float4 edge_scratches(float2 px,constant float4 *e){
-    float raw=clamp(e[8].w,0.0f,1.0f),u=max(0.0f,raw-0.15f)/0.85f,amount=raw-0.30f*u*u;
+    float amount=e[8].w;
     if(amount<=0)return float4(0);
     float2 f=fe_film(px,e),s=fe_strip(f,e);float pr=fe_pixel_radius(e);float4 result=float4(0);
     float outside=1;
@@ -655,4 +655,207 @@ kernel void tile_sample_proxy(device const float4 *proxy [[buffer(0)]],device fl
     float3 bottom=mix(proxy[y1*b.x+x0].xyz,proxy[y1*b.x+x1].xyz,fx);
     float3 value=mix(top,bottom,fy);
     output[i]=float4(c.y!=0?output[i].xyz+value:value,0);
+}
+
+inline float db_smoothstep(float e0,float e1,float x){
+    float t=clamp((x-e0)/(e1-e0),0.0f,1.0f);
+    return t*t*(3.0f-2.0f*t);
+}
+inline float db_capsule_sq(float2 p,float2 a,float2 b){
+    float2 pa=p-a,ba=b-a;
+    float denom=dot(ba,ba);
+    float h=denom>1e-12f?clamp(dot(pa,ba)/denom,0.0f,1.0f):0.0f;
+    float2 d=pa-ba*h;
+    return dot(d,d);
+}
+inline float db_matrix_sdf(float4 glyph,float localX,float localY,float pitchX,float pitchY,bool squareMesa,thread float2 &bestDotNorm){
+    uint w0=uint(glyph.x+0.5f),w1=uint(glyph.y+0.5f),w2=uint(glyph.z+0.5f);
+    int cols=int(w2>>7u);
+    uint r0=w0&127u,r1=(w0>>7u)&127u,r2=(w0>>14u)&127u;
+    uint r3=w1&127u,r4=(w1>>7u)&127u,r5=(w1>>14u)&127u;
+    uint r6=w2&127u;
+    if((r0|r1|r2|r3|r4|r5|r6)==0u||cols<=0)return 1e9f;
+    float best=1e9f;
+    float halfX=pitchY*0.395f,halfY=pitchY*0.395f,cornerR=pitchY*0.025f,roundR=pitchY*0.41f;
+    for(int row=0;row<7;++row){
+        uint bits=row==0?r0:(row==1?r1:(row==2?r2:(row==3?r3:(row==4?r4:(row==5?r5:r6)))));
+        if(bits==0u)continue;
+        float dy=localY-(float(row)+0.5f)*pitchY;
+        for(int col=0;col<cols;++col){
+            if((bits&(1u<<uint(col)))==0u)continue;
+            float dx=localX-(float(col)+0.5f)*pitchX;
+            if(squareMesa){
+                float qx=abs(dx)-(halfX-cornerR),qy=abs(dy)-(halfY-cornerR);
+                float d=length(max(float2(qx,qy),0.0f))+min(max(qx,qy),0.0f)-cornerR;
+                if(d<best){
+                    best=d;
+                    bestDotNorm=float2(dx/max(halfX,1e-6f),dy/max(halfY,1e-6f));
+                }
+            }else{
+                float d=length(float2(dx,dy))-roundR;
+                if(d<best)best=d;
+            }
+        }
+    }
+    return best;
+}
+inline float db_seven_seg_sdf(float4 glyph,float rawX,float gy,float stroke){
+    if(glyph.x> -0.5f||rawX< -0.45f||rawX>1.45f||gy< -0.35f||gy>1.35f)return 1e9f;
+    uint code=uint(-glyph.x+0.5f)-1u;
+    if(code==0u)return 1e9f;
+    float gx=rawX+(gy-0.5f)*0.13f;
+    if((code&128u)!=0u)return sqrt(db_capsule_sq(float2(gx,gy),float2(0.52f,0.08f),float2(0.44f,0.28f)))-stroke*0.9f;
+    if((code&256u)!=0u)return length(float2(gx-0.50f,gy-0.88f))-stroke*1.15f;
+    if((code&512u)!=0u)return min(length(float2(gx-0.50f,gy-0.34f)),length(float2(gx-0.50f,gy-0.68f)))-stroke*1.05f;
+    if((code&1024u)!=0u)return sqrt(db_capsule_sq(float2(gx,gy),float2(0.24f,0.50f),float2(0.76f,0.50f)))-stroke;
+    float best=1e9f;
+    const float l=0.22f,r=0.78f,t=0.10f,m=0.50f,b=0.90f,g=0.075f;
+    if((code&1u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(l+g,t),float2(r-g,t)));
+    if((code&2u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(r,t+g),float2(r,m-g)));
+    if((code&4u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(r,m+g),float2(r,b-g)));
+    if((code&8u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(l+g,b),float2(r-g,b)));
+    if((code&16u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(l,m+g),float2(l,b-g)));
+    if((code&32u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(l,t+g),float2(l,m-g)));
+    if((code&64u)!=0u)best=min(best,db_capsule_sq(float2(gx,gy),float2(l+g,m),float2(r-g,m)));
+    return best<1e8f?sqrt(best)-stroke:1e9f;
+}
+kernel void date_back_expose(device float4 *image [[buffer(0)]],constant float4 *d [[buffer(1)]],
+                             constant float4 *e [[buffer(2)]],constant uint4 &tile [[buffer(3)]],
+                             uint i [[thread_position_in_grid]]){
+    if(i>=tile.x*tile.y)return;
+    uint flags=uint(d[0].z+0.5f);
+    int boxCount=int(d[0].w+0.5f);
+    if(boxCount<=0)return;
+    float2 px=float2(tile.z+i%tile.x,tile.w+i/tile.x)+0.5f;
+    bool onStrip=(flags&1u)!=0u;
+    bool isDot=(flags&2u)!=0u;
+    bool squareMesa=(flags&128u)!=0u;
+    float2 posMm;
+    float onePixelMm;
+    if(onStrip){
+        posMm=fe_film(px,e);
+        if(posMm.x<d[5].x||posMm.y<d[5].y||posMm.x>d[5].z||posMm.y>d[5].w)return;
+        onePixelMm=e[0].z;
+    }else{
+        float2 fullSize=max(d[0].xy,float2(1.0f));
+        float2 uv=px/fullSize;
+        bool flipX=(flags&4u)!=0u,flipY=(flags&64u)!=0u,alreadyOriented=(flags&32u)!=0u;
+        uint turns=(flags>>3u)&3u;
+        float2 oxoy;
+        if(alreadyOriented){
+            oxoy=float2(d[7].x+uv.x*d[7].z,d[7].y+uv.y*d[7].w);
+        }else{
+            if(turns==1u)oxoy=float2(uv.y,1.0f-uv.x);
+            else if(turns==2u)oxoy=float2(1.0f-uv.x,1.0f-uv.y);
+            else if(turns==3u)oxoy=float2(1.0f-uv.y,uv.x);
+            else oxoy=uv;
+            if(flipX)oxoy.x=1.0f-oxoy.x;
+            if(flipY)oxoy.y=1.0f-oxoy.y;
+        }
+        if(oxoy.x<d[5].x||oxoy.y<d[5].y||oxoy.x>d[5].z||oxoy.y>d[5].w)return;
+        posMm=(oxoy-d[6].xy)*d[6].zw;
+        onePixelMm=alreadyOriented?(d[6].w*d[7].w/max(fullSize.y,1.0f)):(d[6].w/max((turns&1u)==0u?fullSize.y:fullSize.x,1.0f));
+    }
+    float charH=d[3].x,colAspect=d[3].y,stroke=d[3].z,scatterW=d[3].w;
+    uint seed15=(flags>>8u)&0x7fffu;
+    float bulge=d[9].y;
+    bool stripPortrait=d[9].z<0.0f;
+    float ha0=max(abs(d[9].z),0.5f),ht0=max(d[9].w,0.5f);
+    float2 st=stripPortrait?float2(posMm.y,-posMm.x):posMm;
+    float ua0=clamp(st.x/ha0,-1.0f,1.0f),ut0=clamp(st.y/ht0,-1.0f,1.0f);
+    float2 st1=st-float2(0.15f*bulge*ua0*(1.0f-ut0*ut0),0.22f*bulge*ut0*(1.0f-ua0*ua0));
+    float ua1=clamp(st1.x/ha0,-1.0f,1.0f),ut1=clamp(st1.y/ht0,-1.0f,1.0f);
+    float2 stFlat=st-float2(0.15f*bulge*ua1*(1.0f-ut1*ut1),0.22f*bulge*ut1*(1.0f-ua1*ua1));
+    float2 warpedPosMm=stripPortrait?float2(-stFlat.y,stFlat.x):stFlat;
+
+    float edgeR2=clamp(0.45f*ua1*ua1+0.55f*ut1*ut1,0.0f,1.35f);
+    float edgeRamp=db_smoothstep(0.18f,0.92f,edgeR2);
+    float absB=abs(bulge);
+    float blurB=min(absB,0.85f+0.25f*max(0.0f,absB-0.85f));
+    float sigmaBlur=0.0025f*edgeRamp+blurB*(0.010f+0.036f*edgeRamp);
+    float cutoffMm=0.22f+2.2f*sigmaBlur;
+
+    float pitchY=charH/7.0f,pitchX=pitchY*colAspect;
+    float pad=max(charH*0.25f,max(onePixelMm*1.5f,cutoffMm));
+    float minDistMm=1e9f;
+    float2 bestDotNorm=float2(0.0f);
+    int bestBoxIdx=0,bestGlyphIdx=0;
+    float bestLocalX=0.0f,bestLocalY=0.0f,bestXOff=0.0f;
+    bool bestIsMatrix=false;
+    for(int b=0;b<boxCount&&b<2;++b){
+        float2 bCenter=b==0?d[1].xy:d[8].xy;
+        float bWidth=b==0?d[1].z:d[8].z;
+        int bCount=b==0?int(d[1].w+0.5f):int(d[8].w+0.5f);
+        int bStart=b==0?int(d[4].w+0.5f):int(d[9].x+0.5f);
+        float2 rel=warpedPosMm-bCenter;
+        float localX=dot(rel,d[2].xy)+bWidth*0.5f;
+        float localY=dot(rel,d[2].zw)+charH*0.5f;
+        if(localX< -pad||localX>bWidth+pad||localY< -pad||localY>charH+pad)continue;
+        for(int k=0;k<bCount;++k){
+            int gIdx=bStart+k;
+            if(gIdx>=40)break;
+            float4 g=d[10+gIdx];
+            float xOff=g.w;
+            if(!isDot||g.x< -0.5f){
+                float cellW=max(g.y,1e-4f);
+                if(localX<xOff-cellW*0.45f-pad||localX>xOff+cellW*1.45f+pad)continue;
+                float dNorm=db_seven_seg_sdf(g,(localX-xOff)/cellW,localY/charH,stroke);
+                float dMm=dNorm*charH;
+                if(dMm<minDistMm){
+                    minDistMm=dMm;
+                    bestBoxIdx=b;bestGlyphIdx=gIdx;
+                    bestLocalX=localX;bestLocalY=localY;bestXOff=xOff;bestIsMatrix=false;
+                }
+            }else{
+                int wCols=int(uint(g.z+0.5f)>>7u);
+                if(wCols<=0)continue;
+                float gW=float(wCols)*pitchX;
+                if(localX<xOff-pad||localX>xOff+gW+pad)continue;
+                float2 dotNorm=float2(0.0f);
+                float dMm=db_matrix_sdf(g,localX-xOff,localY,pitchX,pitchY,squareMesa,dotNorm);
+                if(dMm<minDistMm){
+                    minDistMm=dMm;
+                    bestDotNorm=dotNorm;
+                    bestBoxIdx=b;bestGlyphIdx=gIdx;
+                    bestLocalX=localX;bestLocalY=localY;bestXOff=xOff;bestIsMatrix=true;
+                }
+            }
+        }
+    }
+    if(minDistMm>=cutoffMm)return;
+    float aa0=max(0.65f*onePixelMm,charH*(isDot?0.009f:0.022f));
+    float aa=length(float2(aa0,1.15f*sigmaBlur));
+    float featHalf=isDot?(pitchY*(squareMesa?0.395f:0.42f)):(charH*stroke);
+    float fluxScale=(featHalf*featHalf)/max(featHalf*featHalf+0.85f*sigmaBlur*sigmaBlur,1e-8f);
+    float blurBlend=min(sigmaBlur/max(aa0,1e-5f),1.0f);
+    float coreCov=db_smoothstep(aa,-aa*(0.75f+0.10f*blurBlend),minDistMm)*fluxScale;
+    float holeAtten=1.0f;
+    if(squareMesa){
+        float baseRes=clamp((pitchY/max(onePixelMm,1e-5f)-1.5f)/1.6f,0.0f,1.0f);
+        float holeRadiusMm=max(pitchY*0.26f,1e-4f);
+        float blurRatio=sigmaBlur/holeRadiusMm;
+        float mtfHole=1.0f/(1.0f+0.45f*blurRatio*blurRatio);
+        float resFactor=baseRes*mtfHole;
+        float rPad=length(bestDotNorm);
+        holeAtten=1.0f-0.88f*resFactor*db_smoothstep(0.74f,0.32f,rPad);
+    }
+    float dPos=max(minDistMm,0.0f);
+    float skirtWindow=db_smoothstep(0.20f+2.0f*sigmaBlur,0.12f+1.2f*sigmaBlur,dPos);
+    float scatter=scatterW*exp(-dPos/(0.028f+0.45f*sigmaBlur))*skirtWindow;
+    uint ledSeed=fe_hash(seed15^0x51ed270bu);
+    float ledMod;
+    if(bestIsMatrix){
+        float uCol=(bestLocalX-bestXOff)/max(pitchX,1e-5f)-0.5f+float(bestGlyphIdx*11+bestBoxIdx*97);
+        float uRow=bestLocalY/max(pitchY,1e-5f)-0.5f+float(bestBoxIdx*13);
+        ledMod=1.0f+0.06f*fe_value(uCol,uRow,ledSeed);
+    }else{
+        float segStep=max(charH*0.36f,1e-5f);
+        float uSegX=(bestLocalX-bestXOff)/segStep+float(bestGlyphIdx*11+bestBoxIdx*97);
+        float uSegY=bestLocalY/segStep+float(bestBoxIdx*13);
+        ledMod=1.0f+0.06f*fe_value(uSegX,uSegY,ledSeed);
+    }
+    float cov=(coreCov*holeAtten+(1.0f-coreCov)*scatter)*ledMod;
+    if(cov>1e-4f){
+        image[i].xyz+=d[4].xyz*cov;
+    }
 }

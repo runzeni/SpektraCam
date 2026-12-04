@@ -11,16 +11,27 @@ struct FormulaCode: Equatable {
     private let dark: [Bool]
     func isDark(_ x: Int, _ y: Int) -> Bool { dark[y * side + x] }
 
-    /// The finest code the card prints at four pixels a module. A link that needs more
-    /// modules at medium error correction gives some correction up for a coarser code: a
-    /// shared picture is shrunk far more often than it is torn.
-    static let coarseSide = 113
+    /// The finest code the card prints at four pixels a module inside `FormulaCard.codeSide`
+    /// (`126 pt` / `378 px` @ 3×). A link that needs more modules at medium error correction
+    /// gives some correction up for a coarser code: a shared picture is shrunk far more often
+    /// than it is torn.
+    static let coarseSide = 93
+    /// The finest code that stays Nyquist-safe at three pixels a module (`378 px` @ 3×) when
+    /// shared pictures are downscaled and recompressed.
+    static let maxSide = 125
 
-    /// Nil when the text is longer than a code should carry.
+    /// Nil when the text cannot fit inside `maxSide` modules at error correction L.
     init?(_ text: String) {
-        guard text.utf8.count <= FormulaLink.codeLimit else { return nil }
-        guard let medium = Self(text, correction: "M") else { return nil }
-        self = medium.side <= Self.coarseSide ? medium : Self(text, correction: "L") ?? medium
+        guard text.utf8.count <= FormulaLink.limit else { return nil }
+        if let medium = Self(text, correction: "M"), medium.side <= Self.coarseSide {
+            self = medium
+            return
+        }
+        if let low = Self(text, correction: "L"), low.side <= Self.maxSide {
+            self = low
+            return
+        }
+        return nil
     }
     private init?(_ text: String, correction: String) {
         let filter = CIFilter.qrCodeGenerator()

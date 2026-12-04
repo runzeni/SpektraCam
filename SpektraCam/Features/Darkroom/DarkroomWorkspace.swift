@@ -4,6 +4,7 @@ import UIKit
 /// Retained across tool switches within one open `EditorView` so returning to Darkroom from
 /// Adjust, Develop or Crop keeps the loupe's placement and last rendered film-edge frame intact.
 struct DarkroomWorkspaceState {
+    var selectedTab: DarkroomView.Tab?
     var loupeAnchor: CGPoint?
     var edgeImage: UIImage?
     var edgeImageKey: EditRecipe?
@@ -34,6 +35,8 @@ struct DarkroomWorkspace: View {
     @Binding var state: DarkroomWorkspaceState
     var suspended = false
     var layout = WorkspaceLayout.stacked
+    var outerMargin: CGFloat = 16
+    var systemVerticalBar = false
     var adjustCrop: (_ groupingStarted: Bool) -> Void = { _ in }
     @Environment(\.displayScale) private var displayScale
     @State private var viewportLongEdge: CGFloat = 0
@@ -44,16 +47,25 @@ struct DarkroomWorkspace: View {
     @State private var edgeDesiredRevision: UInt64 = 0
     @State private var edgeRenderTask: Task<Void, Never>?
     @State private var edgeInFlightSettled = false
+    @State private var edgeInFlightRecipe: EditRecipe?
     @State private var loupeRefining = false
     @State private var loupeRect: CGRect?
     @AppStorage("darkroom.loupe") private var showLoupe = false
     private static let unitSquare = CGRect(x: 0, y: 0, width: 1, height: 1)
-    /// Enough for 100 % at native resolution on most phones without an export-sized render; capped under thermal pressure.
+    /// Enough for 100 % crisp detail (hollow-square LED + grain) in a 156 pt loupe while hitting fast <= 0.5x RAW demosaic; capped under thermal pressure.
+    private static var loupeDetailMaximum: Int {
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical: 2048
+        case .nominal, .fair: 3200
+        @unknown default: 2048
+        }
+    }
+    /// Whole-frame fallback cap when a route cannot render a native loupe patch.
     private static var loupeMaximum: Int {
         switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical: 2560
-        case .nominal, .fair: 4096
-        @unknown default: 2560
+        case .serious, .critical: 1600
+        case .nominal, .fair: 2400
+        @unknown default: 1600
         }
     }
     private var renderKey: EditRecipe {
@@ -84,7 +96,7 @@ struct DarkroomWorkspace: View {
     }
     private func loupePixelWidth(crop: CGSize, canvas: CGSize) -> CGFloat? {
         guard crop.width > 0, crop.height > 0, canvas.width > 0, canvas.height > 0 else { return nil }
-        let long = max(crop.width, crop.height)
+        let long = min(max(crop.width, crop.height), CGFloat(Self.loupeDetailMaximum))
         return (long * canvas.width / max(canvas.width, canvas.height)).rounded()
     }
     private struct PresentedCanvas {
@@ -101,6 +113,7 @@ struct DarkroomWorkspace: View {
     private func canReuseEdgePreview(_ edgeLayout: FilmEdgeLayout, for currentEdge: FilmEdgeLayout) -> Bool {
         guard edgeLayout.format == currentEdge.format,
               edgeLayout.frame35 == currentEdge.frame35,
+              edgeLayout.panoramaCropped == currentEdge.panoramaCropped,
               edgeLayout.rollFrame == currentEdge.rollFrame,
               edgeLayout.distress.enlargerPrint == currentEdge.distress.enlargerPrint,
               edgeLayout.distress.invertedScan == currentEdge.distress.invertedScan
@@ -113,14 +126,14 @@ struct DarkroomWorkspace: View {
     private var presented: PresentedCanvas {
         let currentCrop = cropSize(for: session.recipe)
         guard session.recipe.filmEdgeLayout != nil else {
-            if let currentDistress = session.recipe.activeCleanPrintDistress {
+            if session.recipe.activeCleanPrintDistress != nil {
                 if let edgeImage = state.edgeImage,
                    let edgeKey = state.edgeImageKey,
                    edgeKey.filmEdgeLayout == nil,
-                   let cachedDistress = edgeKey.activeCleanPrintDistress,
+                   edgeKey.activeCleanPrintDistress != nil,
                    edgeKey.geometry == session.recipe.geometry,
                    edgeKey.crop == session.recipe.crop,
-                   edgeKey.processingRecipe == renderKey.processingRecipe
+                   edgeKey.baseLookRecipe == renderKey.baseLookRecipe
                 {
                     let canvasSize = edgeImage.size
                     return PresentedCanvas(
@@ -153,7 +166,7 @@ struct DarkroomWorkspace: View {
            let edgeKey = state.edgeImageKey,
            edgeKey.geometry == session.recipe.geometry,
            edgeKey.crop == session.recipe.crop,
-           edgeKey.processingRecipe == renderKey.processingRecipe,
+           edgeKey.baseLookRecipe == renderKey.baseLookRecipe,
            let edgeLayout = edgeKey.renderedFilmEdgeLayout,
            let currentEdge,
            canReuseEdgePreview(edgeLayout, for: currentEdge)
@@ -217,6 +230,7 @@ struct DarkroomWorkspace: View {
     var body: some View {
         let canvas = presented
         DarkroomView(image: canvas.image, workspace: layout,
+            outerMargin: outerMargin, systemVerticalBar: systemVerticalBar,
             layout: session.binding(\.printLayout, key: "darkroom.layout"),
             edge: Binding(get: { session.recipe.filmEdgeLayout }, set: { layout in
                 if session.updateFilmEdgeFromInspector(layout) { adjustCrop(true) }
@@ -229,6 +243,8 @@ struct DarkroomWorkspace: View {
             renderedEdge: canvas.renderedEdge,
             resolvedType: session.recipe.resolvedFilmEdgeType,
             adjustCrop: { adjustCrop(false) },
+            matchPaperCrop: matchPaperCrop,
+            selectedTab: $state.selectedTab,
             printSourceSize: canvas.sourceSize,
             imageReady: canvas.imageReady,
             imageSubRect: canvas.imageSubRect,
@@ -238,6 +254,14 @@ struct DarkroomWorkspace: View {
             onEdgeEditingChanged: { active in
                 session.setPresentationInteraction(key: "darkroom.edge.layout", active: active)
                 interacting = active
+            },
+            onDateEditingChanged: { active in
+                if session.recipe.needsDarkroomRender {
+                    session.setPresentationInteraction(key: "darkroom.dateBack", active: active)
+                    interacting = active
+                } else {
+                    session.setInteraction(key: "darkroom.dateBack", active: active)
+                }
             },
             onDiscreteLayoutChange: { next in
                 session.performDiscrete(key: "darkroom.layout") { $0.printLayout = next }
@@ -286,6 +310,7 @@ struct DarkroomWorkspace: View {
             edgeRenderTask?.cancel()
             edgeRenderTask = nil
             edgeInFlightSettled = false
+            edgeInFlightRecipe = nil
             pending = false
         }
         .onChange(of: currentRequest) { _, _ in kickEdgeRender() }
@@ -295,13 +320,15 @@ struct DarkroomWorkspace: View {
                loupePatch.rect.contains(rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))) { return }
             let recipe = renderKey
             do {
-                // Follow the lens once it rests; a wider patch then covers small moves.
-                try await Task.sleep(for: .milliseconds(120))
-                while pending { try await Task.sleep(for: .milliseconds(100)) }
+                // Follow the lens once it rests; a slightly wider patch covers small moves without huge region overhead.
+                try await Task.sleep(for: .milliseconds(55))
+                while pending && state.edgeImage == nil && recipe.needsDarkroomRender {
+                    try await Task.sleep(for: .milliseconds(40))
+                }
                 loupeRefining = true
                 defer { loupeRefining = false }
-                let wide = rect.insetBy(dx: -0.6 * rect.width, dy: -0.6 * rect.height)
-                if let patch = await session.loupePatch(recipe, visible: wide) {
+                let wide = rect.insetBy(dx: -0.35 * rect.width, dy: -0.35 * rect.height)
+                if let patch = await session.loupePatch(recipe, visible: wide, maximum: Self.loupeDetailMaximum) {
                     try Task.checkCancellation()
                     state.loupePatch = patch
                     state.loupePatchKey = recipe
@@ -314,9 +341,9 @@ struct DarkroomWorkspace: View {
             guard showLoupe, !suspended, !interacting, state.wholeFrameKey == renderKey, state.loupeKey != renderKey else { return }
             let recipe = renderKey
             do {
-                // Let the regular preview finish first; the loupe is a refinement, never a race.
-                try await Task.sleep(for: .milliseconds(350))
-                while pending { try await Task.sleep(for: .milliseconds(150)) }
+                // Let the regular preview get ahead first; refine without excessive idle delay.
+                try await Task.sleep(for: .milliseconds(150))
+                while pending { try await Task.sleep(for: .milliseconds(60)) }
                 loupeRefining = true
                 defer { loupeRefining = false }
                 let frame = try await session.darkroomLoupe(recipe, maximum: Self.loupeMaximum)
@@ -335,7 +362,7 @@ struct DarkroomWorkspace: View {
             ? min(PreviewQuality.editorMaximum, 1080)
             : PreviewQuality.editorMaximum
         let target = viewportLongEdge > 0
-            ? Int(ceil(viewportLongEdge * displayScale * 1.15))
+            ? Int(ceil(viewportLongEdge * displayScale))
             : PreviewQuality.editorMaximum
         return min(thermalCap, max(1080, min(PreviewQuality.editorMaximum, target)))
     }
@@ -359,16 +386,18 @@ struct DarkroomWorkspace: View {
             edgeRenderTask?.cancel()
             edgeRenderTask = nil
             edgeInFlightSettled = false
+            edgeInFlightRecipe = nil
             pending = false
             return
         }
         let shown = state.edgeImageKey == req.recipe ? state.edgeImageMaximum : 0
         let targetMax = req.interacting ? 540 : req.settledMaximum
         if edgeRenderTask != nil {
-            if edgeInFlightSettled && (req.interacting || state.edgeImageKey != req.recipe) {
+            if edgeInFlightSettled && (req.interacting || edgeInFlightRecipe != req.recipe) {
                 edgeRenderTask?.cancel()
                 edgeRenderTask = nil
                 edgeInFlightSettled = false
+                edgeInFlightRecipe = nil
             } else {
                 return
             }
@@ -386,6 +415,7 @@ struct DarkroomWorkspace: View {
                 let req = currentRequest
                 guard !req.suspended, req.recipe.needsDarkroomRender else {
                     edgeInFlightSettled = false
+                    edgeInFlightRecipe = nil
                     edgeRenderTask = nil
                     pending = false
                     return
@@ -394,13 +424,15 @@ struct DarkroomWorkspace: View {
                 let targetMax = req.interacting ? 540 : req.settledMaximum
                 guard shown < targetMax else {
                     edgeInFlightSettled = false
+                    edgeInFlightRecipe = nil
                     edgeRenderTask = nil
                     pending = false
                     return
                 }
                 let nextMax = shown < 540 || req.interacting ? 540 : targetMax
-                let use: RenderPrecision.Use = nextMax <= 540 ? .interactive : .output
+                let use: RenderPrecision.Use = .interactive
                 edgeInFlightSettled = nextMax > 540
+                edgeInFlightRecipe = req.recipe
                 do {
                     let frame = try await session.filmEdgePreview(req.recipe, maximum: nextMax, use: use)
                     try Task.checkCancellation()
@@ -409,12 +441,14 @@ struct DarkroomWorkspace: View {
                     state.edgeImageMaximum = nextMax
                 } catch is CancellationError {
                     edgeInFlightSettled = false
+                    edgeInFlightRecipe = nil
                     if Task.isCancelled {
                         if edgeDesiredRevision == revision { pending = false }
                         return
                     }
                 } catch {
                     edgeInFlightSettled = false
+                    edgeInFlightRecipe = nil
                     if revision != edgeDesiredRevision { continue }
                     failure = error.localizedDescription
                     edgeRenderTask = nil
@@ -426,6 +460,7 @@ struct DarkroomWorkspace: View {
                     && state.edgeImageMaximum >= (currentRequest.interacting ? 540 : currentRequest.settledMaximum)
                 if done {
                     edgeInFlightSettled = false
+                    edgeInFlightRecipe = nil
                     edgeRenderTask = nil
                     pending = false
                     return
@@ -434,6 +469,25 @@ struct DarkroomWorkspace: View {
             }
         }
     }
+    private func matchPaperCrop() {
+        let layout = session.recipe.printLayout ?? PrintLayout()
+        guard let targetAspect = layout.paper.matchingCropAspect else { return }
+        let size = session.uprightSize
+        let imageAspect = size.width / max(1, size.height)
+        let sheetAspect = layout.paperAspect(imageAspect: imageAspect)
+        let targetOrientation: CropOrientation = abs(sheetAspect - 1.0) <= 1e-4
+            ? .automatic
+            : (sheetAspect < 1.0 ? .portrait : .landscape)
+        session.performDiscrete(key: "darkroom.clean.matchPaper") {
+            if targetAspect == .square {
+                $0.crop.setAspect(.square, imageAspect: imageAspect)
+            } else {
+                $0.crop.aspect = targetAspect
+                $0.crop.setOrientation(targetOrientation, imageAspect: imageAspect)
+            }
+        }
+    }
+
     private struct Request: Equatable {
         let recipe: EditRecipe
         let suspended: Bool

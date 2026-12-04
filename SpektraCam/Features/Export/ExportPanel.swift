@@ -28,7 +28,7 @@ struct ExportPanel: View {
     @AppStorage(PhotoExporter.formatStorageKey) private var format = PhotoExporter.Format.jpeg
     @State private var exportsOriginal = false
     /// The last size chosen is kept for the next export.
-    @AppStorage("export.size") private var storedSize = PhotoExporter.Size.original.rawValue
+    @AppStorage(PhotoExporter.sizeStorageKey) private var storedSize = PhotoExporter.Size.original.rawValue
     private var size: PhotoExporter.Size {
         let chosen = PhotoExporter.Size(rawValue: storedSize) ?? .original
         if case .print = chosen, !hasPaper { return .original }
@@ -38,7 +38,7 @@ struct ExportPanel: View {
         session?.recipe.printedLayout.map { $0.paper != .asImage } ?? false
     }
     @State private var expected = ""
-    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = 1.0
+    @AppStorage(PhotoExporter.qualityStorageKey) private var quality = PhotoExporter.QualityPreset.high.rawValue
     @State private var detent = PresentationDetent.fraction(0.84)
     @State private var retry = 0
     @State private var url: URL?
@@ -249,8 +249,10 @@ struct ExportPanel: View {
                 return
             }
             url = result.0
+            let fileBytes = (try? result.0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+            let sizeText = fileBytes.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
             dimensions = result.1 > 0 && result.2 > 0
-                ? ExportSizePicker.describe(width: result.1, height: result.2) : ""
+                ? ExportSizePicker.describe(width: result.1, height: result.2) + sizeText : ""
         } catch {
             guard !Task.isCancelled else { return }
             failure = error.localizedDescription

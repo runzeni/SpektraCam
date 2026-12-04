@@ -125,15 +125,27 @@ struct CameraPreview: UIViewRepresentable {
 }
 
 /// The preview remains borderless. Grid marks do not intercept touch or accessibility.
-struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
+struct CameraViewfinder<Status: SwiftUI.View, TopTrailing: SwiftUI.View>: SwiftUI.View {
     let model: CameraModel
     /// The sensor's long side follows the long side of the space.
     var landscape = false
     /// Shown inside the frame while there is no live view: starting, on hold, unavailable.
     @ViewBuilder var status: Status
+    /// Pinned inside the top-trailing corner of the fitted 3:4 / 4:3 frame.
+    @ViewBuilder var topTrailing: TopTrailing
     @AppStorage(CameraModel.gridKey) private var showGrid = true
-    @State private var focusPoint: CGPoint?
-    @State private var focusRevision = UUID()
+
+    init(
+        model: CameraModel,
+        landscape: Bool = false,
+        @ViewBuilder status: () -> Status,
+        @ViewBuilder topTrailing: () -> TopTrailing
+    ) {
+        self.model = model
+        self.landscape = landscape
+        self.status = status()
+        self.topTrailing = topTrailing()
+    }
     private var showsDemoScene: Bool {
         #if DEBUG && targetEnvironment(simulator)
             return CameraModel.demo && model.state == .ready
@@ -147,9 +159,7 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
             if let source = model.source {
                 CameraPreview(source: source) { point, devicePoint in
                     guard model.state == .ready, !model.busy else { return }
-                    focusPoint = point
-                    focusRevision = UUID()
-                    Task { await model.focus(at: devicePoint) }
+                    Task { await model.focus(at: point, devicePoint: devicePoint) }
                 }.accessibilityHidden(true)
             } else if showsDemoScene {
                 demoPreviewContent
@@ -206,13 +216,14 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
             }
         }
         .overlay {
-            if let point = focusPoint, model.state == .ready {
+            if let point = model.focusScreenPoint, model.state == .ready {
                 GeometryReader { proxy in
                     let origin = proxy.frame(in: .global).origin
                     let x = min(max(point.x - origin.x, 30), proxy.size.width - 30)
                     let y = min(max(point.y - origin.y, 30), proxy.size.height - 30)
-                    Rectangle().stroke(.yellow, lineWidth: 1)
+                    Rectangle().stroke(.yellow.opacity(model.focusSettled ? 0.45 : 0.95), lineWidth: 1)
                         .frame(width: 56, height: 56).position(x: x, y: y)
+                        .animation(.easeOut(duration: 0.25), value: model.focusSettled)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
@@ -230,15 +241,10 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
                 }
                 .allowsHitTesting(false)
         }
+        .overlay(alignment: .topTrailing) { topTrailing }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.viewfinder")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: model.selectedLens?.id) { _, _ in focusPoint = nil }
-        .task(id: focusRevision) {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            focusPoint = nil
-        }
     }
 
     @ViewBuilder private var demoPreviewContent: some SwiftUI.View {
@@ -247,6 +253,18 @@ struct CameraViewfinder<Status: SwiftUI.View>: SwiftUI.View {
         #else
             Color.black
         #endif
+    }
+}
+
+extension CameraViewfinder where TopTrailing == EmptyView {
+    init(
+        model: CameraModel,
+        landscape: Bool = false,
+        @ViewBuilder status: () -> Status
+    ) {
+        self.init(model: model, landscape: landscape, status: status) {
+            EmptyView()
+        }
     }
 }
 

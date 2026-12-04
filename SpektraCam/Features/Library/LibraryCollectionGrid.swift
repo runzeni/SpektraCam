@@ -15,6 +15,8 @@ struct LibraryCollectionGrid: UIViewRepresentable {
     @Binding var columnCount: Int
     let columnTiers: [Int]
     let scrollRevision: Int
+    var headerHorizontalInset: CGFloat = 16
+    var bottomContentPadding: CGFloat = 52
     let dayTitle: (Date) -> String
     let onTapPhoto: (UUID) -> Void
     let onSelectPhoto: (UUID) -> Void
@@ -35,6 +37,8 @@ struct LibraryCollectionGrid: UIViewRepresentable {
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.allowsSelection = true
+        collectionView.contentInset = UIEdgeInsets(
+            top: 0, left: 0, bottom: bottomContentPadding, right: 0)
         collectionView.delegate = coordinator
         collectionView.accessibilityIdentifier = "library.grid"
 
@@ -68,7 +72,7 @@ struct LibraryCollectionGrid: UIViewRepresentable {
                 Text(title)
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, coordinator.parent.headerHorizontalInset)
                     .padding(.top, 12)
                     .padding(.bottom, 6)
             }
@@ -123,6 +127,8 @@ struct LibraryCollectionGrid: UIViewRepresentable {
         private var lastColumns = 0
         private var lastShowsHeaders = true
         private var lastScrollRevision = -1
+        private var lastHeaderInset: CGFloat = 16
+        private var lastBottomPadding: CGFloat = 52
 
         init(parent: LibraryCollectionGrid) {
             self.parent = parent
@@ -162,11 +168,18 @@ struct LibraryCollectionGrid: UIViewRepresentable {
 
         func applyUpdate(from next: LibraryCollectionGrid, initial: Bool) {
             let layoutChanged = next.columnCount != lastColumns || next.showsHeaders != lastShowsHeaders
+            let headerInsetChanged = !initial && abs(next.headerHorizontalInset - lastHeaderInset) > 0.5
+            let bottomPaddingChanged = abs(next.bottomContentPadding - lastBottomPadding) > 0.5
             let scrollRequested = !initial && next.scrollRevision != lastScrollRevision
             self.parent = next
             self.lastColumns = next.columnCount
             self.lastShowsHeaders = next.showsHeaders
             self.lastScrollRevision = next.scrollRevision
+            self.lastHeaderInset = next.headerHorizontalInset
+            self.lastBottomPadding = next.bottomContentPadding
+            if initial || bottomPaddingChanged {
+                collectionView?.contentInset.bottom = next.bottomContentPadding
+            }
 
             var map: [UUID: LibraryPhoto] = [:]
             var nextStates: [UUID: CellState] = [:]
@@ -198,6 +211,9 @@ struct LibraryCollectionGrid: UIViewRepresentable {
             let validChanged = changedIDs.filter { map[$0] != nil }
             if !validChanged.isEmpty {
                 snapshot.reconfigureItems(validChanged)
+            }
+            if headerInsetChanged {
+                snapshot.reloadSections(next.sections.map(\.day))
             }
             dataSource?.apply(snapshot, animatingDifferences: false)
 

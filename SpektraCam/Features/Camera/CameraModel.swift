@@ -13,13 +13,23 @@ import UIKit
     private(set) var source: CameraPreviewSource?
     private(set) var formats: [CameraFormat] = []
     @ObservationIgnored private var applyingConfiguration = false
+    static let preferredFormatKey = "camera.preferredFormat"
+    static let preferredHighResolutionKey = "camera.preferredHighResolution"
     @ObservationIgnored private var preferredFormat: CameraFormat?
+    @ObservationIgnored private var preferredHighResolution = false
     var format = CameraFormat.proRAW {
         didSet {
-            guard !applyingConfiguration, format != oldValue else { return }
+            guard !applyingConfiguration else { return }
             preferredFormat = format
+            UserDefaults.standard.set(format.rawValue, forKey: Self.preferredFormatKey)
+            guard format != oldValue else { return }
             let selected = format
             let flash = flashOn && flashAvailable
+            let desiredHighRes = !isEZActive && preferredHighResolution
+                && selected.supportsResolutionChoice && maximumMegapixels > standardMegapixels
+            if selected.supportsResolutionChoice && highResolution != desiredHighRes {
+                Task { await setHighResolution(desiredHighRes, persist: false) }
+            }
             Task { await service.prepare(format: selected, flash: flash) }
         }
     }
@@ -74,8 +84,13 @@ import UIKit
     var ezEnabled: Bool = UserDefaults.standard.bool(forKey: CameraEZSettings.enabledKey) {
         didSet {
             UserDefaults.standard.set(ezEnabled, forKey: CameraEZSettings.enabledKey)
-            if ezEnabled && highResolution && !applyingConfiguration {
-                Task { await setHighResolution(false) }
+            guard !applyingConfiguration else { return }
+            if isEZActive && highResolution {
+                Task { await setHighResolution(false, persist: false) }
+            } else if !isEZActive && preferredHighResolution && !highResolution
+                && format.supportsResolutionChoice && maximumMegapixels > standardMegapixels
+            {
+                Task { await setHighResolution(true, persist: false) }
             }
         }
     }
@@ -90,8 +105,22 @@ import UIKit
             }
         }
     }
+    var ezApplyFrame: Bool = CameraEZSettings.defaultApplyFrame {
+        didSet { UserDefaults.standard.set(ezApplyFrame, forKey: CameraEZSettings.applyFrameKey) }
+    }
     var ezApplyDarkroom: Bool = CameraEZSettings.defaultApplyDarkroom {
         didSet { UserDefaults.standard.set(ezApplyDarkroom, forKey: CameraEZSettings.applyDarkroomKey) }
+    }
+    var ezStorage: CameraEZSettings.Storage = CameraEZSettings.defaultStorage {
+        didSet { UserDefaults.standard.set(ezStorage.rawValue, forKey: CameraEZSettings.storageKey) }
+    }
+    func syncEZPreferences() {
+        let storedFrame = CameraEZSettings.defaultApplyFrame
+        if ezApplyFrame != storedFrame { ezApplyFrame = storedFrame }
+        let storedDarkroom = CameraEZSettings.defaultApplyDarkroom
+        if ezApplyDarkroom != storedDarkroom { ezApplyDarkroom = storedDarkroom }
+        let storedStorage = CameraEZSettings.defaultStorage
+        if ezStorage != storedStorage { ezStorage = storedStorage }
     }
     var ezFormula: Formula? {
         let available = library.formulae.allOrdered
@@ -103,13 +132,21 @@ import UIKit
         }
         return available.first { $0.problem(luts: library.luts) == nil }
     }
+    var isEZActive: Bool {
+        ezEnabled && ezFormula != nil
+    }
     var ezBrightlineAspect: Double? {
-        guard ezEnabled else { return nil }
-        return CameraEZSettings.brightlineAspect(for: ezFormula, applyDarkroom: ezApplyDarkroom)
+        guard isEZActive else { return nil }
+        return CameraEZSettings.brightlineAspect(
+            for: ezFormula, applyFrame: ezApplyFrame, applyDarkroom: ezApplyDarkroom)
     }
     func selectEZFormula(_ formula: Formula) {
         ezFormulaID = formula.id
         ezEnabled = true
+        Haptics.selection()
+    }
+    func toggleEZFrame() {
+        ezApplyFrame.toggle()
         Haptics.selection()
     }
     func toggleEZDarkroom() {
@@ -119,11 +156,18 @@ import UIKit
     @ObservationIgnored private let ezProcessor = CameraEZProcessor()
     private struct EZSnapshot: Sendable {
         let formula: Formula
+        let applyFrame: Bool
         let applyDarkroom: Bool
         let storage: CameraEZSettings.Storage
-        let quality: CameraEZSettings.ExportQuality
+        let sizeTier: PhotoExporter.SizeTier
     }
     @ObservationIgnored private var pendingEZByToken: [UUID: EZSnapshot] = [:]
+    @ObservationIgnored private var pendingEZByURL: [URL: EZSnapshot] = [:]
+    private(set) var focusScreenPoint: CGPoint?
+    private(set) var focusSettled = false
+    @ObservationIgnored private var focusSettleTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingExposureBias: Double?
+    @ObservationIgnored private var biasTask: Task<Void, Never>?
     var flashOn = false {
         didSet {
             if UserDefaults.standard.bool(forKey: Self.rememberFlashKey) {
@@ -147,7 +191,11 @@ import UIKit
     @ObservationIgnored private let saveAssertion = BackgroundSaveAssertion()
 
     init(library: PhotoLibrary) {
+        CameraEZSettings.registerDefaults()
         self.library = library
+        preferredFormat = UserDefaults.standard.string(forKey: Self.preferredFormatKey)
+            .flatMap(CameraFormat.init(rawValue:))
+        preferredHighResolution = UserDefaults.standard.bool(forKey: Self.preferredHighResolutionKey)
         if UserDefaults.standard.bool(forKey: Self.rememberFlashKey) {
             applyingConfiguration = true
             flashOn = UserDefaults.standard.bool(forKey: Self.flashKey)
@@ -214,9 +262,12 @@ import UIKit
     func setActive(_ active: Bool) async {
         guard !closed else { return }
         wantsActive = active
-        if active && !held {
-            writeFailure = nil
-            transientFailure = nil
+        if active {
+            syncEZPreferences()
+            if !held {
+                writeFailure = nil
+                transientFailure = nil
+            }
         }
         await reconcileActiveState()
     }
@@ -230,6 +281,7 @@ import UIKit
             if !shouldRun {
                 location.setActive(false)
                 outputReady = false
+                clearFocusIndicator()
                 state = .paused
                 await service.stop()
                 if !(wantsActive && !held) { return }
@@ -244,7 +296,12 @@ import UIKit
             #endif
             if state != .ready { state = .starting }
             do {
-                let configuration = try await service.start()
+                let initialHighRes = !isEZActive && preferredHighResolution
+                    && (preferredFormat?.supportsResolutionChoice ?? true)
+                let configuration = try await service.start(
+                    preferredFormat: preferredFormat,
+                    highResolution: initialHighRes,
+                    flash: flashOn)
                 guard !closed else {
                     location.setActive(false)
                     return
@@ -293,6 +350,8 @@ import UIKit
             case .inFlight(let count, let max):
                 inFlightSaturated = count >= max
                 syncOutputReady()
+            case .focusReset:
+                clearFocusIndicator()
             case .interrupted(let reason):
                 pauseReason = reason
                 outputReady = false
@@ -350,21 +409,23 @@ import UIKit
         #endif
         let assertion = saveAssertion
         assertion.begin()
-        let effectiveHighRes = ezEnabled ? false : highResolution
+        let effectiveHighRes = isEZActive ? false : highResolution
         let token = thumbnailCoordinator.issueToken(
             format: format, highResolution: effectiveHighRes,
             standardMegapixels: standardMegapixels, flash: flashOn && flashAvailable)
-        if ezEnabled, let formula = ezFormula {
+        if isEZActive, let formula = ezFormula {
             pendingEZByToken[token.id] = EZSnapshot(
                 formula: formula,
-                applyDarkroom: CameraEZSettings.defaultApplyDarkroom,
-                storage: CameraEZSettings.defaultStorage,
-                quality: CameraEZSettings.defaultQuality)
+                applyFrame: ezApplyFrame,
+                applyDarkroom: ezApplyDarkroom,
+                storage: ezStorage,
+                sizeTier: CameraEZSettings.defaultSizeTier)
         }
         do {
             let ready = try await service.takePhoto(
                 token: token, rotation: source?.captureRotation ?? 90,
                 inbox: CameraInbox(root: library.files.root), location: location.captureLocation,
+                fallbackLocation: location.fallbackLocationProvider,
                 flash: token.flash,
                 onExposure: { [weak self] exposedToken, snapshot in
                     self?.thumbnailCoordinator.didExpose(token: exposedToken, provisionalFrame: snapshot)
@@ -417,6 +478,10 @@ import UIKit
         switch outcome {
         case .success(let stored):
             let ezSnapshot = pendingEZByToken.removeValue(forKey: stored.token.id)
+            let standardizedURL = stored.url.standardizedFileURL
+            if let ezSnapshot {
+                pendingEZByURL[standardizedURL] = ezSnapshot
+            }
             writeFailure = nil
             thumbnailCoordinator.didStoreToInbox(result: stored)
             syncButtonCapture()
@@ -431,7 +496,9 @@ import UIKit
             {
                 showResolutionNotice(deliveredMP)
             }
-            scheduleImport(assertion: assertion, ezSnapshot: ezSnapshot)
+            scheduleImport(
+                assertion: assertion,
+                fallbackEZ: ezSnapshot.map { (url: standardizedURL, snapshot: $0) })
         case .failure(let error):
             pendingEZByToken.removeValue(forKey: fallbackToken.id)
             thumbnailCoordinator.didFailWrite(for: fallbackToken)
@@ -453,7 +520,8 @@ import UIKit
     }
     /// The capture is already safe in the inbox. Import it behind the next shot, one at a time.
     private func scheduleImport(
-        assertion: BackgroundSaveAssertion, ezSnapshot: EZSnapshot? = nil
+        assertion: BackgroundSaveAssertion,
+        fallbackEZ: (url: URL, snapshot: EZSnapshot)? = nil
     ) {
         let previous = importTask
         let library = self.library
@@ -463,20 +531,31 @@ import UIKit
             await previous?.value
             let report = await library.recoverCaptureBatch(includeQuarantined: false)
             var preloaded: [UUID: CGImage?] = [:]
-            for photo in report.importedByURL.values {
+            var librarySavedCount = 0
+            for (url, photo) in report.importedByURL {
+                let standardized = url.standardizedFileURL
                 preloaded[photo.id] = await library.images.cachedThumbnail(photo)
-                if let ezSnapshot {
+                let shotEZ = self?.pendingEZByURL.removeValue(forKey: standardized)
+                    ?? (fallbackEZ?.url == standardized ? fallbackEZ?.snapshot : nil)
+                if let shotEZ {
                     await processor.enqueue(
                         photo: photo,
-                        formula: ezSnapshot.formula,
-                        applyDarkroom: ezSnapshot.applyDarkroom,
-                        storage: ezSnapshot.storage,
-                        quality: ezSnapshot.quality,
-                        library: library)
+                        formula: shotEZ.formula,
+                        applyFrame: shotEZ.applyFrame,
+                        applyDarkroom: shotEZ.applyDarkroom,
+                        storage: shotEZ.storage,
+                        sizeTier: shotEZ.sizeTier,
+                        library: library,
+                        onComplete: { [weak self] in
+                            self?.syncButtonCapture()
+                        })
+                }
+                if shotEZ?.storage != .photosOnly {
+                    librarySavedCount += 1
                 }
             }
             if let self {
-                self.savedCount += report.imported
+                self.savedCount += librarySavedCount
                 self.applyRecoveryReport(report)
                 self.thumbnailCoordinator.didRecoverImports(
                     report.importedByURL, cachedThumbnails: preloaded)
@@ -553,18 +632,29 @@ import UIKit
         exposureRange = configuration.exposureRange
         flashAvailable = configuration.flashAvailable
         resolveFormatSelection()
-        if ezEnabled && highResolution {
-            Task { await setHighResolution(false) }
+        let desiredHighRes = !isEZActive && preferredHighResolution
+            && format.supportsResolutionChoice
+            && configuration.maximumMegapixels > configuration.standardMegapixels
+        if configuration.highResolution != desiredHighRes {
+            Task { await setHighResolution(desiredHighRes, persist: false) }
+        } else {
+            let selected = format
+            let flash = flashOn && flashAvailable
+            Task { await service.prepare(format: selected, flash: flash) }
         }
-        let selected = format
-        let flash = flashOn && flashAvailable
-        Task { await service.prepare(format: selected, flash: flash) }
+    }
+    private func clearFocusIndicator() {
+        focusSettleTask?.cancel()
+        focusSettleTask = nil
+        focusScreenPoint = nil
+        focusSettled = false
     }
     func selectLens(_ lens: CameraLens, macro: Bool = false) async {
         guard !busy, state == .ready else { return }
         if lens.id != selectedLens?.id || macro != self.macro {
             Haptics.selection()
         }
+        clearFocusIndicator()
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
                 selectedLens = lens
@@ -583,9 +673,13 @@ import UIKit
         } catch CameraFailure.notReady {
         } catch { transientFailure = error.localizedDescription }
     }
-    func setHighResolution(_ enabled: Bool) async {
+    func setHighResolution(_ enabled: Bool, persist: Bool = true) async {
+        let resolved = isEZActive ? false : enabled
+        if persist && !isEZActive {
+            preferredHighResolution = resolved
+            UserDefaults.standard.set(resolved, forKey: Self.preferredHighResolutionKey)
+        }
         guard !busy, state == .ready else { return }
-        let resolved = ezEnabled ? false : enabled
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo {
                 highResolution = resolved
@@ -603,6 +697,43 @@ import UIKit
             transientFailure = error.localizedDescription
         }
     }
+    func focus(at screenPoint: CGPoint, devicePoint: CGPoint) async {
+        guard state == .ready, !busy else { return }
+        if let existing = focusScreenPoint,
+            hypot(existing.x - screenPoint.x, existing.y - screenPoint.y) < 34
+        {
+            await resetFocus()
+            return
+        }
+        focusScreenPoint = screenPoint
+        focusSettled = false
+        focusSettleTask?.cancel()
+        focusSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            self?.focusSettled = true
+        }
+        do {
+            try await service.focus(at: devicePoint)
+            transientFailure = nil
+            Haptics.selection()
+        } catch CameraFailure.notReady {
+            clearFocusIndicator()
+        } catch {
+            clearFocusIndicator()
+            transientFailure = error.localizedDescription
+        }
+    }
+    func resetFocus() async {
+        clearFocusIndicator()
+        guard state == .ready, !busy else { return }
+        do {
+            try await service.resetFocusAndExposure()
+            transientFailure = nil
+            Haptics.selection()
+        } catch CameraFailure.notReady {
+        } catch { transientFailure = error.localizedDescription }
+    }
     func focus(at point: CGPoint) async {
         guard state == .ready, !busy else { return }
         do {
@@ -619,15 +750,20 @@ import UIKit
         #if DEBUG && targetEnvironment(simulator)
             if Self.demo { return }
         #endif
-        let target = exposureBias
-        Task {
-            do {
-                try await service.setExposureBias(target)
-                transientFailure = nil
-            } catch CameraFailure.notReady {
-            } catch {
-                transientFailure = error.localizedDescription
+        pendingExposureBias = exposureBias
+        guard biasTask == nil else { return }
+        biasTask = Task { @MainActor [weak self] in
+            while let self, let target = self.pendingExposureBias, !Task.isCancelled {
+                self.pendingExposureBias = nil
+                do {
+                    try await self.service.setExposureBias(target)
+                    self.transientFailure = nil
+                } catch CameraFailure.notReady {
+                } catch {
+                    self.transientFailure = error.localizedDescription
+                }
             }
+            self?.biasTask = nil
         }
     }
     func toggleMacro() async {
@@ -682,9 +818,8 @@ import UIKit
                 lenses = lenses.filter { $0.id != "120" }
             }
             if selectedLens == nil { selectedLens = lenses.first(where: \.primary) }
-            applyDemoFormats(for: selectedLens)
             standardMegapixels = 12
-            maximumMegapixels = (regularOnly || bayerHybrid) ? 12 : 48
+            applyDemoFormats(for: selectedLens)
             flashAvailable = selectedLens?.front != true
             outputReady = true
             readings = CameraReadings(
@@ -708,7 +843,10 @@ import UIKit
             } else {
                 formats = [.proRAW, .bayerRAW, .heic]
             }
+            maximumMegapixels = (lens?.primary == true && lens?.front != true && !regularOnly && !bayerHybrid) ? 48 : 12
             resolveFormatSelection()
+            highResolution = !isEZActive && preferredHighResolution
+                && format.supportsResolutionChoice && maximumMegapixels > standardMegapixels
         }
     #endif
     func close() async {
@@ -722,6 +860,10 @@ import UIKit
         wantsActive = false
         outputReady = false
         captureReadiness = .sessionNotRunning
+        clearFocusIndicator()
+        pendingExposureBias = nil
+        biasTask?.cancel()
+        biasTask = nil
         readinessBridge?.disconnect()
         readinessBridge = nil
         state = .paused

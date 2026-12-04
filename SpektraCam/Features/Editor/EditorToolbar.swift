@@ -50,7 +50,7 @@ struct EditorToolbar: ToolbarContent {
                 Button(tool.title, systemImage: tool.symbolName) {
                     activeTool = activeTool == tool ? nil : tool
                 }
-                .tint(activeTool == tool ? Color.accentColor : accent.idle)
+                .tint(activeTool == tool ? accent.color : accent.idle)
                 .accessibilityAddTraits(activeTool == tool ? .isSelected : [])
                 .accessibilityIdentifier("editor.tool." + tool.rawValue)
             }
@@ -69,6 +69,7 @@ struct EditorToolbar: ToolbarContent {
 struct EditorBottomBar: View {
     @Binding var activeTool: EditorTool?
     var darkroomActive = false
+    var horizontalMargin: CGFloat = 16
     let openDarkroom: () -> Void
     let export: () -> Void
     @Namespace private var barNamespace
@@ -82,7 +83,7 @@ struct EditorBottomBar: View {
             toolsPill
             actionPill
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, horizontalMargin)
         .padding(.top, 2)
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity)
@@ -343,6 +344,6 @@ struct EditorToolLabel: View {
                 .minimumScaleFactor(0.85)
                 .multilineTextAlignment(.center)
         }
-        .foregroundStyle(selected ? Color.accentColor : (isAction ? Color.primary : accent.idle))
+        .foregroundStyle(selected ? accent.color : (isAction ? Color.primary : accent.idle))
     }
 }

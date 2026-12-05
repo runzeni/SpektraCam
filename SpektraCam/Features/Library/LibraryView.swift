@@ -444,7 +444,9 @@ struct LibraryView: View {
                                 photoID: entry.photoID, library: library
                             ) {
                                 let recipe = entry.session.hasEdits ? entry.session.recipe : nil
-                                try await library.finishEditing(entry.photoID, recipe: recipe)
+                                try await library.finishEditing(
+                                    entry.photoID, recipe: recipe,
+                                    historySnapshot: entry.session.currentHistorySnapshot)
                             }
                         } else {
                             Color.clear.onAppear {

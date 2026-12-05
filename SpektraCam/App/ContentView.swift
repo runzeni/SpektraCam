@@ -226,6 +226,8 @@ struct ContentView: View {
                                 ("uitest.backup.preferredFormat", CameraModel.preferredFormatKey),
                                 ("uitest.backup.preferredHighRes", CameraModel.preferredHighResolutionKey),
                                 ("uitest.backup.ezEnabled", CameraEZSettings.enabledKey),
+                                ("uitest.backup.hideLocation", PhotoExporter.hideLocationStorageKey),
+                                ("uitest.backup.maxUndoSteps", UndoHistorySettings.storageKey),
                             ] {
                                 if let saved = defaults.object(forKey: backup) {
                                     defaults.set(saved, forKey: real)
@@ -251,6 +253,8 @@ struct ContentView: View {
                             ("uitest.backup.preferredFormat", CameraModel.preferredFormatKey),
                             ("uitest.backup.preferredHighRes", CameraModel.preferredHighResolutionKey),
                             ("uitest.backup.ezEnabled", CameraEZSettings.enabledKey),
+                            ("uitest.backup.hideLocation", PhotoExporter.hideLocationStorageKey),
+                            ("uitest.backup.maxUndoSteps", UndoHistorySettings.storageKey),
                         ]
                         if !defaults.bool(forKey: "uitest.backup.saved") {
                             for (backup, real) in testUserKeys {

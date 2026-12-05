@@ -88,6 +88,7 @@ for files, arguments in checks.values():
    if dependency not in files: files.append(dependency)
  if 'SourceImageRenderer' in files and 'GeometryRenderer' not in files: files.append('GeometryRenderer')
  if 'PhotoLibrary' in files and 'Log' not in files: files.append('Log')
+ if any(f in files for f in ['PhotoLibrary', 'EditorSession']) and 'PhotoHistoryStore' not in files: files.append('PhotoHistoryStore')
  if 'PhotoRenderer' in files:
   for dependency in ['PrintCompositor', 'FilmEdgeRenderer', 'DateBackRenderer']:
    if dependency not in files: files.append(dependency)

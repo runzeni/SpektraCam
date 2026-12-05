@@ -148,6 +148,80 @@ nonisolated extension EditRecipe {
     func has(_ part: Part) -> Bool {
         has(part, neutralTemperature: nil)
     }
+
+    /// Whether the photograph has any Crop, Straighten, Rotation, or Flip change relative to its
+    /// natural (or active Film Edge gate-constrained) framing.
+    func canResetCrop(imageSize: CGSize) -> Bool {
+        let upright = geometry.quarterTurns % 2 == 0
+            ? imageSize
+            : CGSize(width: imageSize.height, height: imageSize.width)
+        let defaultCrop: CropSelection
+        if let edge = filmEdgeLayout, upright.width > 0, upright.height > 0 {
+            defaultCrop = edge.constrainedCrop(CropSelection(), imageSize: upright)
+        } else {
+            defaultCrop = CropSelection()
+        }
+        return crop != defaultCrop || !geometry.isIdentity
+    }
+
+    /// Reset Crop and Geometry back to unedited framing, re-centering to an active Film Edge gate
+    /// when present, while keeping Editor (Look/Adjust/Effects) and Darkroom edits intact.
+    func resettingCrop(imageSize: CGSize) -> EditRecipe {
+        var next = self
+        next.geometry = ImageGeometry()
+        if let edge = next.filmEdgeLayout, imageSize.width > 0, imageSize.height > 0 {
+            next.crop = edge.constrainedCrop(CropSelection(), imageSize: imageSize)
+        } else {
+            next.crop = CropSelection()
+        }
+        next.removeDefaultOverrides()
+        return next
+    }
+
+    /// Whether any Develop (Look/Film/LUT), Adjust (Exposure/WB/Tone), or Effects edit is active.
+    var hasActiveEditorEdits: Bool {
+        look.enabled || !tone.isIdentity || source != Source() || temperature != nil
+    }
+
+    /// Reset Develop, Adjust, and Effects back to `unedited`, leaving Crop/Geometry and Darkroom untouched.
+    func resettingEditorEdits(unedited: EditRecipe, isRAW: Bool) -> EditRecipe {
+        var next = taking([.look, .exposure], from: unedited, rawTarget: isRAW)
+        next.temperature = unedited.temperature
+        next.appliedFormula = nil
+        next.removeDefaultOverrides()
+        return next
+    }
+
+    /// Whether any Darkroom setting (paper, film edge, distress, date back) is present.
+    var hasAnyDarkroomEdits: Bool {
+        has(.darkroom)
+    }
+
+    /// Reset Darkroom edits (paper, film edge, distress, date back), leaving Crop/Geometry and Editor untouched.
+    /// When a Film Edge gate was the only thing constraining Crop (no manual crop), removing Film Edge
+    /// also clears that gate constraint back to the natural frame.
+    func resettingDarkroomEdits(isRAW: Bool, imageSize: CGSize = .zero) -> EditRecipe {
+        let hadDefaultFilmGateCrop: Bool
+        if let edge = filmEdgeLayout, imageSize.width > 0, imageSize.height > 0 {
+            let upright = geometry.quarterTurns % 2 == 0
+                ? imageSize
+                : CGSize(width: imageSize.height, height: imageSize.width)
+            hadDefaultFilmGateCrop = crop == edge.constrainedCrop(CropSelection(), imageSize: upright)
+        } else {
+            hadDefaultFilmGateCrop = false
+        }
+        var next = taking([.darkroom], from: EditRecipe(), rawTarget: isRAW)
+        if hadDefaultFilmGateCrop {
+            next.crop = CropSelection()
+        }
+        next.removeDefaultOverrides()
+        return next
+    }
+
+    /// Whether this recipe differs meaningfully from an untouched original in any of the 3 scopes.
+    func hasAnyMeaningfulEdits(imageSize: CGSize) -> Bool {
+        hasActiveEditorEdits || hasAnyDarkroomEdits || canResetCrop(imageSize: imageSize)
+    }
 }
 
 /// A copied look: one whole recipe with portable framing stripped of per-photo pan/rotation.

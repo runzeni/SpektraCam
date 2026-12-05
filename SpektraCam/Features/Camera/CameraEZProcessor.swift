@@ -196,7 +196,8 @@ actor CameraEZProcessor {
             date: photo.date, metadata: photo.metadata)
         do {
             let exportedURL = try await exporter.export(
-                item, size: sizeTier.exportSize, format: .jpeg, quality: sizeTier.ezJPEGQuality)
+                item, size: sizeTier.exportSize, format: .jpeg, quality: sizeTier.ezJPEGQuality,
+                includeGPS: true)
             defer { try? FileManager.default.removeItem(at: exportedURL) }
             let skipSystemPhotos = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--ui-test-") }
             if !skipSystemPhotos {

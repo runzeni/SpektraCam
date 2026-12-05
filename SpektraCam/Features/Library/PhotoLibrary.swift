@@ -28,6 +28,11 @@ import SwiftData
     let images: LibraryImages
     let luts: LUTLibrary
     let formulae: FormulaLibrary
+    let history: PhotoHistoryStore
+    private(set) var historyCache: [UUID: PhotoHistorySnapshot] = [:]
+    @ObservationIgnored private var historyCacheOrder: [UUID] = []
+    @ObservationIgnored private var dirtyHistoryIDs: Set<UUID> = []
+    @ObservationIgnored private let historyCacheLimit = 32
     @ObservationIgnored private let container: ModelContainer
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let now: () -> Date
@@ -46,7 +51,7 @@ import SwiftData
     private(set) var importedAssetIdentifiers: [String] = []
     private(set) var applePhotosIDs: Set<UUID> = []
     @ObservationIgnored private var sources: [String: LibrarySchemaV2.PhotosSource] = [:]
-    @ObservationIgnored private var pending: [UUID: EditRecipe] = [:]
+    @ObservationIgnored private var pending: [UUID: EditRecipe?] = [:]
     @ObservationIgnored private var saves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var locationResolutionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var recoveryChain: Task<Void, Never>?
@@ -122,6 +127,7 @@ import SwiftData
         images = LibraryImages(files: files, directory: modelDirectory ?? Bundle.main.resourceURL!)
         luts = LUTLibrary(root: root)
         formulae = FormulaLibrary(root: root)
+        history = PhotoHistoryStore(root: root, validIDs: Set(records.keys))
         for source in try context.fetch(FetchDescriptor<LibrarySchemaV2.PhotosSource>()) {
             sources[source.assetIdentifier] = source
         }
@@ -295,6 +301,7 @@ import SwiftData
     }
     func handleSceneBackground() async {
         savePending()
+        await flushDirtyHistories()
         await files.discardPreparedPhoto()
         await images.trimForBackground()
     }
@@ -451,7 +458,7 @@ import SwiftData
                 ids.formUnion(recipe.look.activeIdentifiers)
             }
         }
-        for recipe in pending.values { ids.formUnion(recipe.look.activeIdentifiers) }
+        for recipe in pending.values { ids.formUnion(recipe?.look.activeIdentifiers ?? []) }
         ids.formUnion(copiedLook?.recipe.look.activeIdentifiers ?? [])
         ids.formUnion(pasteUndo?.luts ?? [])
         return ids
@@ -473,7 +480,7 @@ import SwiftData
             updatePhoto(try snapshot(for: record))
         }
     }
-    func queueRecipe(_ recipe: EditRecipe, for id: UUID, immediate: Bool = false) {
+    func queueRecipe(_ recipe: EditRecipe?, for id: UUID, immediate: Bool = false) {
         guard records[id] != nil, !isDeleted(id) else { return }
         pending[id] = recipe
         saves[id]?.cancel()
@@ -507,9 +514,9 @@ import SwiftData
         if changed { filterCache.removeAll() }
     }
     private func flush(_ id: UUID) throws {
-        guard let recipe = pending[id], let record = records[id], !isDeleted(id) else { return }
-        try persistRecipe(recipe, record: record)
-        pending[id] = nil
+        guard let entry = pending[id], let record = records[id], !isDeleted(id) else { return }
+        try persistRecipe(entry, record: record)
+        pending.removeValue(forKey: id)
         saveFailure = nil
     }
     private func persistRecipe(_ recipe: EditRecipe?, record: LibrarySchemaV1.Record) throws {
@@ -620,6 +627,12 @@ import SwiftData
         try saveRecipes(restoring: changes.map { ($0.record, $0.data, $0.key) })
         pasteUndo = PasteUndo(
             previous: Dictionary(uniqueKeysWithValues: changes.map { ($0.record.id, $0.data) }), luts: luts)
+        for change in changes {
+            let previousRecipe = change.data.flatMap { try? JSONDecoder().decode(EditRecipe.self, from: $0) }
+            await recordHistoryStep(
+                for: change.record.id, previousRecipe: previousRecipe, previousKey: change.key,
+                newKey: change.record.renderKey)
+        }
         await images.discardPreviews()
         outcome.pasted = changes.count
         return outcome
@@ -635,6 +648,16 @@ import SwiftData
             record.renderKey = data.map(LibraryPhoto.key) ?? "original"
         }
         try saveRecipes(restoring: changes)
+        for (record, previousData, previousKey) in changes {
+            var snap = await loadHistorySnapshot(for: record.id, expectedRenderKey: previousKey)
+            let pastedRecipe = previousData.flatMap { try? JSONDecoder().decode(EditRecipe.self, from: $0) }
+            if !snap.undo.isEmpty { _ = snap.undo.popLast() }
+            snap.redo.append(pastedRecipe)
+            snap.renderKey = record.renderKey
+            snap.trim(maxSteps: UndoHistorySettings.maxSteps)
+            storeHistoryInCache(snap, for: record.id)
+            await history.save(snap, for: record.id)
+        }
         pasteUndo = nil
         await images.discardPreviews()
     }
@@ -679,24 +702,45 @@ import SwiftData
         luts.clearReferences(to: ids)
         copiedLook = copiedLook?.removingLUTs(ids)
         pasteUndo = nil
+        let updatedKeys = Dictionary(uniqueKeysWithValues: changes.map { ($0.0.id, $0.0.renderKey) })
+        for key in Array(historyCache.keys) {
+            if var snap = historyCache[key] {
+                snap.removeLUTs(ids)
+                if let nextKey = updatedKeys[key] { snap.renderKey = nextKey }
+                historyCache[key] = snap
+            }
+        }
+        await history.removeLUTs(ids, updatedRenderKeys: updatedKeys)
         await images.discardPreviews()
         try await luts.remove(ids, protected: usedLUTIdentifiers)
     }
     func revert(_ ids: Set<UUID>) async throws {
+        var reverted: [(id: UUID, previousRecipe: EditRecipe?, previousKey: String)] = []
         for id in ids {
             guard let record = records[id], !isDeleted(id), record.recipeData != nil else { continue }
+            let previousRecipe = record.recipeData.flatMap { try? JSONDecoder().decode(EditRecipe.self, from: $0) }
+            let previousKey = record.renderKey
             saves[id]?.cancel()
             try persistRecipe(nil, record: record)
-            pending[id] = nil
+            pending.removeValue(forKey: id)
             updatePhoto(try snapshot(for: record))
+            reverted.append((id, previousRecipe, previousKey))
+        }
+        for entry in reverted {
+            await recordHistoryStep(
+                for: entry.id, previousRecipe: entry.previousRecipe, previousKey: entry.previousKey,
+                newKey: "original")
         }
         await images.discardPreviews()
     }
-    func finishEditing(_ id: UUID, recipe: EditRecipe?) async throws {
+    func finishEditing(_ id: UUID, recipe: EditRecipe?, historySnapshot: PhotoHistorySnapshot? = nil) async throws {
         guard let record = records[id], !isDeleted(id) else { throw LibraryFiles.Failure.missing }
         saves[id]?.cancel()
         if recipe == nil && record.recipeData == nil {
-            pending[id] = nil
+            pending.removeValue(forKey: id)
+            if let historySnapshot {
+                await persistHistorySnapshot(historySnapshot, for: id, renderKey: "original")
+            }
             return
         }
         if let recipe, let data = record.recipeData,
@@ -704,18 +748,24 @@ import SwiftData
         {
             // Do not rewrite an unchanged legacy recipe just because its decoded schema
             // is newer. A pending save may already have updated only the database.
-            pending[id] = nil
+            pending.removeValue(forKey: id)
             updatePhoto(try snapshot(for: record))
+            if let historySnapshot {
+                await persistHistorySnapshot(historySnapshot, for: id, renderKey: record.renderKey)
+            }
             return
         }
         if let recipe {
             pending[id] = recipe
             try flush(id)
         } else {
-            pending[id] = nil
+            pending.removeValue(forKey: id)
             try persistRecipe(nil, record: record)
         }
         let saved = try snapshot(for: record)
+        if let historySnapshot {
+            await persistHistorySnapshot(historySnapshot, for: id, renderKey: saved.renderKey)
+        }
         // Caches are replaceable. A cache failure must not undo a durable recipe save.
         // Viewer previews have their own resolution and color policy. Rebuild from the source,
         // rather than storing an editor interaction proxy under a higher-quality cache key.
@@ -724,10 +774,179 @@ import SwiftData
     }
     func recipe(_ id: UUID) throws -> EditRecipe? {
         guard let record = records[id] else { throw LibraryFiles.Failure.missing }
-        if let pending = pending[id] { return pending }
+        if let entry = pending[id] { return entry }
         guard let data = record.recipeData else { return nil }
         // Preserve unknown or damaged recipes. Never replace them with defaults.
         return try JSONDecoder().decode(EditRecipe.self, from: data)
+    }
+
+    // MARK: - Unified Per-Photo History
+
+    nonisolated static func renderKey(for recipe: EditRecipe?) -> String {
+        guard let recipe, let data = try? LibraryPhoto.recipeData(recipe) else { return "original" }
+        return LibraryPhoto.key(data)
+    }
+
+    func cachedHistory(for id: UUID) -> PhotoHistorySnapshot? {
+        guard let currentKey = photo(id)?.renderKey ?? records[id]?.renderKey,
+            let snap = historyCache[id], snap.renderKey == currentKey
+        else { return nil }
+        return snap
+    }
+
+    @discardableResult
+    func loadHistory(for id: UUID) async -> PhotoHistorySnapshot {
+        let key = photo(id)?.renderKey ?? records[id]?.renderKey ?? "original"
+        let snap = await loadHistorySnapshot(for: id, expectedRenderKey: key)
+        storeHistoryInCache(snap, for: id)
+        return snap
+    }
+
+    func updateHistory(_ snapshot: PhotoHistorySnapshot, for id: UUID, persist: Bool) {
+        var trimmed = snapshot
+        trimmed.trim(maxSteps: UndoHistorySettings.maxSteps)
+        storeHistoryInCache(trimmed, for: id)
+        if persist {
+            dirtyHistoryIDs.remove(id)
+            let store = history
+            Task { await store.save(trimmed, for: id) }
+        } else {
+            dirtyHistoryIDs.insert(id)
+        }
+    }
+
+    func flushDirtyHistories() async {
+        let ids = Array(dirtyHistoryIDs)
+        dirtyHistoryIDs.removeAll()
+        for id in ids {
+            if let snap = historyCache[id] {
+                await history.save(snap, for: id)
+            }
+        }
+    }
+
+    func undoPhoto(_ id: UUID) async throws {
+        try flushPending()
+        guard let record = records[id], !isDeleted(id) else { return }
+        let currentRecipe = try recipe(id)
+        var snap = await loadHistorySnapshot(for: id, expectedRenderKey: record.renderKey)
+        guard let target = snap.undo.popLast() else { return }
+        snap.redo.append(currentRecipe)
+        try await commitPhotoHistoryTransition(record: record, target: target, snapshot: snap)
+    }
+
+    func redoPhoto(_ id: UUID) async throws {
+        try flushPending()
+        guard let record = records[id], !isDeleted(id) else { return }
+        let currentRecipe = try recipe(id)
+        var snap = await loadHistorySnapshot(for: id, expectedRenderKey: record.renderKey)
+        guard let target = snap.redo.popLast() else { return }
+        snap.undo.append(currentRecipe)
+        try await commitPhotoHistoryTransition(record: record, target: target, snapshot: snap)
+    }
+
+    func resetPhotoCrop(_ id: UUID) async throws {
+        try await applyScopedPhotoReset(id) { current, photo in
+            let size = CGSize(width: photo.metadata.width, height: photo.metadata.height)
+            guard current.canResetCrop(imageSize: size) else { return current }
+            return current.resettingCrop(imageSize: size)
+        }
+    }
+
+    func resetPhotoEditor(_ id: UUID) async throws {
+        try await applyScopedPhotoReset(id) { current, photo in
+            guard current.hasActiveEditorEdits else { return current }
+            let unedited = EditorDefaults.originalRecipe(temperature: nil)
+            return current.resettingEditorEdits(unedited: unedited, isRAW: photo.isRAW)
+        }
+    }
+
+    func resetPhotoDarkroom(_ id: UUID) async throws {
+        try await applyScopedPhotoReset(id) { current, photo in
+            guard current.hasAnyDarkroomEdits else { return current }
+            let size = CGSize(width: photo.metadata.width, height: photo.metadata.height)
+            return current.resettingDarkroomEdits(isRAW: photo.isRAW, imageSize: size)
+        }
+    }
+
+    func revertPhotoToOriginal(_ id: UUID) async throws {
+        try flushPending()
+        guard let record = records[id], !isDeleted(id), let currentRecipe = try recipe(id) else { return }
+        var snap = await loadHistorySnapshot(for: id, expectedRenderKey: record.renderKey)
+        snap.undo.append(currentRecipe)
+        snap.redo.removeAll()
+        try await commitPhotoHistoryTransition(record: record, target: nil, snapshot: snap)
+    }
+
+    private func applyScopedPhotoReset(
+        _ id: UUID, transform: (EditRecipe, LibraryPhoto) -> EditRecipe
+    ) async throws {
+        try flushPending()
+        guard let record = records[id], !isDeleted(id),
+            let item = photo(id),
+            let currentRecipe = try recipe(id)
+        else { return }
+        let updated = transform(currentRecipe, item)
+        guard updated != currentRecipe else { return }
+        let size = CGSize(width: item.metadata.width, height: item.metadata.height)
+        let target: EditRecipe? = updated.hasAnyMeaningfulEdits(imageSize: size) ? updated : nil
+        var snap = await loadHistorySnapshot(for: id, expectedRenderKey: record.renderKey)
+        snap.undo.append(currentRecipe)
+        snap.redo.removeAll()
+        try await commitPhotoHistoryTransition(record: record, target: target, snapshot: snap)
+    }
+
+    private func commitPhotoHistoryTransition(
+        record: LibrarySchemaV1.Record, target: EditRecipe?, snapshot: PhotoHistorySnapshot
+    ) async throws {
+        saves[record.id]?.cancel()
+        pending.removeValue(forKey: record.id)
+        try persistRecipe(target, record: record)
+        let saved = try self.snapshot(for: record)
+        await persistHistorySnapshot(snapshot, for: record.id, renderKey: saved.renderKey)
+        await images.discardPreviews()
+        updatePhoto(saved)
+    }
+
+    private func recordHistoryStep(
+        for id: UUID, previousRecipe: EditRecipe?, previousKey: String, newKey: String
+    ) async {
+        var snap = await loadHistorySnapshot(for: id, expectedRenderKey: previousKey)
+        snap.undo.append(previousRecipe)
+        snap.redo.removeAll()
+        await persistHistorySnapshot(snap, for: id, renderKey: newKey)
+    }
+
+    private func persistHistorySnapshot(
+        _ snapshot: PhotoHistorySnapshot, for id: UUID, renderKey: String
+    ) async {
+        var next = snapshot
+        next.renderKey = renderKey
+        next.trim(maxSteps: UndoHistorySettings.maxSteps)
+        storeHistoryInCache(next, for: id)
+        dirtyHistoryIDs.remove(id)
+        await history.save(next, for: id)
+    }
+
+    private func loadHistorySnapshot(
+        for id: UUID, expectedRenderKey: String
+    ) async -> PhotoHistorySnapshot {
+        if let cached = historyCache[id], cached.renderKey == expectedRenderKey {
+            return cached
+        }
+        return await history.load(id, expectedRenderKey: expectedRenderKey)
+    }
+
+    private func storeHistoryInCache(_ snapshot: PhotoHistorySnapshot, for id: UUID) {
+        historyCache[id] = snapshot
+        historyCacheOrder.removeAll { $0 == id }
+        historyCacheOrder.append(id)
+        while historyCacheOrder.count > historyCacheLimit {
+            let evicted = historyCacheOrder.removeFirst()
+            if !dirtyHistoryIDs.contains(evicted) {
+                historyCache.removeValue(forKey: evicted)
+            }
+        }
     }
     func setLocationName(_ name: String, for id: UUID) throws {
         guard let record = records[id], !isDeleted(id) else { return }
@@ -776,11 +995,11 @@ import SwiftData
                 saves[id]?.cancel()
                 saves[id] = nil
                 backup.append((id, record, record.recipeData, record.renderKey))
-                if let pendingRecipe = pending[id] {
-                    let data = try LibraryPhoto.recipeData(pendingRecipe)
+                if let entry = pending[id] {
+                    let data = try entry.map(LibraryPhoto.recipeData)
                     if data != record.recipeData {
                         record.recipeData = data
-                        record.renderKey = LibraryPhoto.key(data)
+                        record.renderKey = data.map(LibraryPhoto.key) ?? "original"
                     }
                 }
                 let tombstone = LibrarySchemaV3.DeletedRecord(photoID: id, deletedAt: ts, expiresAt: expiresAt)
@@ -798,7 +1017,7 @@ import SwiftData
         }
         for (id, tombstone) in inserted {
             deletedRecords[id] = tombstone
-            pending[id] = nil
+            pending.removeValue(forKey: id)
             if pasteUndo?.contains(id) == true { pasteUndo = nil }
         }
         try reloadDerivedState()
@@ -854,7 +1073,7 @@ import SwiftData
             guard let record = records[id] else { continue }
             saves[id]?.cancel()
             saves[id] = nil
-            pending[id] = nil
+            pending.removeValue(forKey: id)
             if pasteUndo?.contains(id) == true { pasteUndo = nil }
             let tombstone = deletedRecords[id]
             let starRecord = starredRecords[id]
@@ -875,7 +1094,11 @@ import SwiftData
                 records[id] = nil
                 deletedRecords[id] = nil
                 starredRecords[id] = nil
+                historyCache.removeValue(forKey: id)
+                historyCacheOrder.removeAll { $0 == id }
+                dirtyHistoryIDs.remove(id)
                 purgedAny = true
+                await history.remove(id)
                 await files.finishRemoval(staged, photo: item)
             } catch {
                 if throwOnError {

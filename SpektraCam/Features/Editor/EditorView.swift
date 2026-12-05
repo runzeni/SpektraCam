@@ -39,7 +39,6 @@ struct EditorView: View {
     @State private var showPasteLook = false
     @State private var showSaveFormula = false
     @State private var formulaImporter = FormulaImportController()
-    @State private var showResetConfirmation = false
     @State private var showRenderProgress = false
     @State private var layout = WorkspaceLayout.stacked
     @State private var workspaceWidth: CGFloat = 393
@@ -204,17 +203,6 @@ struct EditorView: View {
         .onChange(of: session.recipe) { _, updated in
             syncFilmCropSessionIfNeeded(updated)
         }
-        .alert(
-            String(localized: "editor.reset_all_edits_confirm", defaultValue: "Reset all edits?"),
-            isPresented: $showResetConfirmation
-        ) {
-            Button(
-                String(localized: "editor.reset_all_edits", defaultValue: "Reset All Edits"),
-                role: .destructive
-            ) {
-                session.resetAll()
-            }
-        }
         .sheet(isPresented: $showExport, onDismiss: { session.resumeAfterExport() }) {
             ExportPanel(session: session)
         }
@@ -244,43 +232,26 @@ struct EditorView: View {
             : String(localized: "editor.show_original", defaultValue: "Show Original")
     }
     private var historySections: [[WorkspaceHistoryItem]] {
-        var resetItems: [WorkspaceHistoryItem] = []
-        if showDarkroom {
-            resetItems.append(
-                WorkspaceHistoryItem(
-                    title: String(
-                        localized: "darkroom.reset_edits",
-                        defaultValue: "Reset Darkroom Edits"),
-                    identifier: "darkroom.reset",
-                    isEnabled: session.hasDarkroomEdits,
-                    action: session.resetDarkroom
-                ))
-        }
-        resetItems.append(
-            WorkspaceHistoryItem(
-                title: String(
-                    localized: "editor.reset_all_edits",
-                    defaultValue: "Reset All Edits"),
-                isEnabled: session.hasEdits,
-                isDestructive: true
-            ) { showResetConfirmation = true })
-        return [
-            [
-                WorkspaceHistoryItem(
-                    title: String(localized: "editor.undo", defaultValue: "Undo"),
-                    systemImage: "arrow.uturn.backward",
-                    isEnabled: session.canUndo,
-                    action: session.undo
-                ),
-                WorkspaceHistoryItem(
-                    title: String(localized: "editor.redo", defaultValue: "Redo"),
-                    systemImage: "arrow.uturn.forward",
-                    isEnabled: session.canRedo,
-                    action: session.redo
-                ),
-            ],
-            resetItems,
-        ]
+        WorkspaceHistoryMenu.masterSections(
+            canUndo: session.canUndo,
+            canRedo: session.canRedo,
+            canResetCrop: session.canResetCrop,
+            canResetEditor: session.hasEditorEdits,
+            canResetDarkroom: session.hasDarkroomEdits,
+            canRevertToOriginal: session.hasEdits,
+            undo: session.undo,
+            redo: session.redo,
+            resetCrop: {
+                if activeTool == .crop {
+                    resetCropSelection()
+                } else {
+                    session.resetCrop()
+                }
+            },
+            resetEditor: session.resetEditor,
+            resetDarkroom: session.resetDarkroom,
+            revertToOriginal: session.revertToOriginal
+        )
     }
     private var transitionAnimation: Animation? {
         reduceMotion ? nil : .snappy(duration: 0.22)

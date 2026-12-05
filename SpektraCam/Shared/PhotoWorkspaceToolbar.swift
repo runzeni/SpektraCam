@@ -15,6 +15,7 @@ struct WorkspaceHistoryItem {
     var identifier: String? = nil
     var isEnabled: Bool = true
     var isDestructive: Bool = false
+    var keepsMenuPresented: Bool = false
     var action: () -> Void
 }
 
@@ -35,6 +36,7 @@ struct WorkspaceHistoryMenu: View {
             Menu(title, systemImage: "arrow.uturn.backward") {
                 menuSections
             }
+            .menuOrder(.fixed)
             .accessibilityLabel(title)
             .accessibilityIdentifier(identifier)
         case .floating, .navigationBar:
@@ -73,12 +75,89 @@ struct WorkspaceHistoryMenu: View {
             }
         }
         .disabled(!item.isEnabled)
+        .menuActionDismissBehavior(item.keepsMenuPresented ? .disabled : .automatic)
 
         if let itemIdentifier = item.identifier {
             base.accessibilityIdentifier(itemIdentifier)
         } else {
             base
         }
+    }
+
+    /// Unified master History menu shared across Photo page, Editor, and Darkroom.
+    static func masterSections(
+        canUndo: Bool,
+        canRedo: Bool,
+        canResetCrop: Bool,
+        canResetEditor: Bool,
+        canResetDarkroom: Bool,
+        canRevertToOriginal: Bool,
+        undo: @escaping () -> Void,
+        redo: @escaping () -> Void,
+        resetCrop: @escaping () -> Void,
+        resetEditor: @escaping () -> Void,
+        resetDarkroom: @escaping () -> Void,
+        revertToOriginal: @escaping () -> Void
+    ) -> [[WorkspaceHistoryItem]] {
+        [
+            [
+                WorkspaceHistoryItem(
+                    title: String(localized: "editor.undo", defaultValue: "Undo"),
+                    systemImage: "arrow.uturn.backward",
+                    identifier: "history.undo",
+                    isEnabled: canUndo,
+                    keepsMenuPresented: true,
+                    action: undo
+                ),
+                WorkspaceHistoryItem(
+                    title: String(localized: "editor.redo", defaultValue: "Redo"),
+                    systemImage: "arrow.uturn.forward",
+                    identifier: "history.redo",
+                    isEnabled: canRedo,
+                    keepsMenuPresented: true,
+                    action: redo
+                ),
+            ],
+            [
+                WorkspaceHistoryItem(
+                    title: String(localized: "editor.reset_crop", defaultValue: "Reset Crop"),
+                    identifier: "crop.reset.menu",
+                    isEnabled: canResetCrop,
+                    keepsMenuPresented: true,
+                    action: resetCrop
+                ),
+                WorkspaceHistoryItem(
+                    title: String(
+                        localized: "editor.reset_editor_edits",
+                        defaultValue: "Reset Editor Edits"),
+                    identifier: "editor.reset",
+                    isEnabled: canResetEditor,
+                    keepsMenuPresented: true,
+                    action: resetEditor
+                ),
+                WorkspaceHistoryItem(
+                    title: String(
+                        localized: "darkroom.reset_edits",
+                        defaultValue: "Reset Darkroom Edits"),
+                    identifier: "darkroom.reset",
+                    isEnabled: canResetDarkroom,
+                    keepsMenuPresented: true,
+                    action: resetDarkroom
+                ),
+            ],
+            [
+                WorkspaceHistoryItem(
+                    title: String(
+                        localized: "library.revert_to_original",
+                        defaultValue: "Revert to Original"),
+                    identifier: "history.revert",
+                    isEnabled: canRevertToOriginal,
+                    isDestructive: true,
+                    keepsMenuPresented: false,
+                    action: revertToOriginal
+                ),
+            ],
+        ]
     }
 }
 
@@ -116,12 +195,32 @@ private struct ToolbarHistoryMenu: UIViewRepresentable {
             }
         }
 
+        private struct ItemDescriptor: Equatable {
+            let title: String
+            let systemImage: String?
+            let identifier: String?
+            let isEnabled: Bool
+            let isDestructive: Bool
+            let keepsMenuPresented: Bool
+
+            init(_ item: WorkspaceHistoryItem) {
+                title = item.title
+                systemImage = item.systemImage
+                identifier = item.identifier
+                isEnabled = item.isEnabled
+                isDestructive = item.isDestructive
+                keepsMenuPresented = item.keepsMenuPresented
+            }
+        }
+
         private let hosting = UIHostingController(rootView: AnyView(EmptyView()))
         private let button = HighlightButton(type: .custom)
         private var currentTitle = ""
         private var currentEnabled = true
         private var currentColorScheme: ColorScheme = .dark
         private var currentAccent: AppAccent = .magenta
+        private var currentSections: [[WorkspaceHistoryItem]] = []
+        private var currentDescriptors: [[ItemDescriptor]]?
 
         init() {
             super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
@@ -164,6 +263,50 @@ private struct ToolbarHistoryMenu: UIViewRepresentable {
             )
         }
 
+        private func invokeAction(section: Int, item: Int) {
+            guard currentSections.indices.contains(section),
+                  currentSections[section].indices.contains(item)
+            else { return }
+            currentSections[section][item].action()
+        }
+
+        private func makeMenu(from descriptors: [[ItemDescriptor]]) -> UIMenu {
+            UIMenu(
+                title: "",
+                identifier: UIMenu.Identifier("workspace.history.root"),
+                children: descriptors.enumerated().compactMap { sectionIndex, items in
+                    guard !items.isEmpty else { return nil }
+                    let actions = items.enumerated().map { itemIndex, descriptor -> UIAction in
+                        var attributes: UIMenuElement.Attributes = []
+                        if !descriptor.isEnabled { attributes.insert(.disabled) }
+                        if descriptor.isDestructive { attributes.insert(.destructive) }
+                        if descriptor.keepsMenuPresented { attributes.insert(.keepsMenuPresented) }
+                        let actionIdentifier = UIAction.Identifier(
+                            descriptor.identifier ?? "workspace.history.item.\(sectionIndex).\(itemIndex)"
+                        )
+                        let action = UIAction(
+                            title: descriptor.title,
+                            image: descriptor.systemImage.flatMap { UIImage(systemName: $0) },
+                            identifier: actionIdentifier,
+                            attributes: attributes
+                        ) { [weak self] _ in
+                            self?.invokeAction(section: sectionIndex, item: itemIndex)
+                        }
+                        if let itemIdentifier = descriptor.identifier {
+                            action.accessibilityIdentifier = itemIdentifier
+                        }
+                        return action
+                    }
+                    return UIMenu(
+                        title: "",
+                        identifier: UIMenu.Identifier("workspace.history.section.\(sectionIndex)"),
+                        options: .displayInline,
+                        children: actions
+                    )
+                }
+            )
+        }
+
         func configure(
             title: String,
             identifier: String,
@@ -176,33 +319,19 @@ private struct ToolbarHistoryMenu: UIViewRepresentable {
             currentEnabled = isEnabled
             currentColorScheme = colorScheme
             currentAccent = accent
+            currentSections = sections
             refreshLabel()
             button.isEnabled = isEnabled
             button.accessibilityLabel = title
             button.accessibilityIdentifier = identifier
-            button.menu = UIMenu(
-                title: "",
-                children: sections.compactMap { items in
-                    guard !items.isEmpty else { return nil }
-                    let actions = items.map { item -> UIAction in
-                        var attributes: UIMenuElement.Attributes = []
-                        if !item.isEnabled { attributes.insert(.disabled) }
-                        if item.isDestructive { attributes.insert(.destructive) }
-                        let action = UIAction(
-                            title: item.title,
-                            image: item.systemImage.flatMap { UIImage(systemName: $0) },
-                            attributes: attributes
-                        ) { _ in
-                            item.action()
-                        }
-                        if let itemIdentifier = item.identifier {
-                            action.accessibilityIdentifier = itemIdentifier
-                        }
-                        return action
-                    }
-                    return UIMenu(title: "", options: .displayInline, children: actions)
-                }
-            )
+
+            let descriptors = sections.map { $0.map(ItemDescriptor.init) }
+            if descriptors != currentDescriptors || button.menu == nil {
+                currentDescriptors = descriptors
+                let menu = makeMenu(from: descriptors)
+                button.menu = menu
+                button.contextMenuInteraction?.updateVisibleMenu { _ in menu }
+            }
         }
     }
 }

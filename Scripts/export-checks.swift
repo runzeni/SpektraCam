@@ -102,6 +102,67 @@ import UniformTypeIdentifiers
         let clampedBytes = (try? clampedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
         precondition(clampedBytes < 9_000_000,
                      "Clamped 4:2:0 JPEG unexpectedly hit 4:4:4 bloat: \(clampedBytes) bytes")
-        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, SC_ & original naming, Full/L/M/S tiers (L=\(largeBytes/1024) KB), JPEG/PNG round-trips")
+
+        // Verify GPS stripping and lossless GPS rewriting across JPEG & PNG while preserving capture EXIF.
+        func encodeWithGPS(_ bitmap: CGImage) -> Data {
+            let bytes = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil)!
+            let props: [CFString: Any] = [
+                kCGImagePropertyGPSDictionary: [
+                    kCGImagePropertyGPSLatitude: 37.7749,
+                    kCGImagePropertyGPSLatitudeRef: "N",
+                    kCGImagePropertyGPSLongitude: 122.4194,
+                    kCGImagePropertyGPSLongitudeRef: "W",
+                ] as [CFString: Any],
+                kCGImagePropertyExifDictionary: [
+                    kCGImagePropertyExifDateTimeOriginal: "2026:12:04 18:30:00",
+                    kCGImagePropertyExifFNumber: 2.0,
+                ] as [CFString: Any],
+            ]
+            CGImageDestinationAddImage(dest, bitmap, props as CFDictionary)
+            precondition(CGImageDestinationFinalize(dest))
+            return bytes as Data
+        }
+        func readProperties(_ url: URL) -> [CFString: Any] {
+            let src = CGImageSourceCreateWithURL(url as CFURL, nil)!
+            return (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
+        }
+        let gpsSource = encodeWithGPS(source)
+        for format in PhotoExporter.Format.allCases {
+            let withGPS = try PhotoExporter.write(
+                source, format: format, directory: directory,
+                sourceData: gpsSource, sourceType: UTType.jpeg.identifier, includeGPS: true)
+            let withGPSProps = readProperties(withGPS)
+            precondition(withGPSProps[kCGImagePropertyGPSDictionary] != nil,
+                         "Expected GPS metadata when includeGPS=true (\(format.rawValue))")
+            precondition((withGPSProps[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:12:04 18:30:00",
+                         "Capture EXIF missing when includeGPS=true (\(format.rawValue))")
+
+            let withoutGPS = try PhotoExporter.write(
+                source, format: format, directory: directory,
+                sourceData: gpsSource, sourceType: UTType.jpeg.identifier, includeGPS: false)
+            let withoutGPSProps = readProperties(withoutGPS)
+            precondition(withoutGPSProps[kCGImagePropertyGPSDictionary] == nil,
+                         "GPS leaked when includeGPS=false (\(format.rawValue))")
+            precondition((withoutGPSProps[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:12:04 18:30:00",
+                         "Capture EXIF dropped when stripping GPS (\(format.rawValue))")
+
+            let stripped = try PhotoExporter.rewritingGPS(
+                at: withGPS, format: format, sourceData: gpsSource,
+                sourceType: UTType.jpeg.identifier, includeGPS: false)
+            precondition(!FileManager.default.fileExists(atPath: withGPS.path),
+                         "Old temp export file was not deleted after rewritingGPS")
+            precondition(readProperties(stripped)[kCGImagePropertyGPSDictionary] == nil,
+                         "rewritingGPS(includeGPS: false) kept GPS (\(format.rawValue))")
+
+            let restored = try PhotoExporter.rewritingGPS(
+                at: stripped, format: format, sourceData: gpsSource,
+                sourceType: UTType.jpeg.identifier, includeGPS: true)
+            precondition(!FileManager.default.fileExists(atPath: stripped.path),
+                         "Intermediate temp export file was not deleted after restoring GPS")
+            precondition(readProperties(restored)[kCGImagePropertyGPSDictionary] != nil,
+                         "rewritingGPS(includeGPS: true) failed to restore GPS (\(format.rawValue))")
+        }
+        print("PASS: eight EXIF orientations, 1080px preview, source preservation, full-resolution crop, SC_ & original naming, Full/L/M/S tiers (L=\(largeBytes/1024) KB), GPS hide/restore, JPEG/PNG round-trips")
     }
 }

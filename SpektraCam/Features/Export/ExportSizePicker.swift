@@ -106,10 +106,11 @@ struct ExportSizePicker: View {
     }
 }
 
-/// Shared format and JPEG compression controls across single and batch export sheets.
+/// Shared format, JPEG compression, and privacy controls across single and batch export sheets.
 struct ExportFormatControls: View {
     @Binding var format: PhotoExporter.Format
     @Binding var quality: Double
+    @Binding var hideLocation: Bool
 
     var body: some View {
         Picker(
@@ -133,5 +134,12 @@ struct ExportFormatControls: View {
             }
             .pickerStyle(.segmented)
         }
+        Toggle(isOn: $hideLocation) {
+            Label(
+                String(localized: "export.hide_location", defaultValue: "Hide location"),
+                systemImage: "location.slash"
+            )
+        }
+        .accessibilityIdentifier("export.hideLocation")
     }
 }

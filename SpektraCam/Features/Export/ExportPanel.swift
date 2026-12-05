@@ -6,11 +6,13 @@ import UniformTypeIdentifiers
 
 struct ExportPanel: View {
     private let session: EditorSession?
+    private let originalSourceURL: URL?
     private let isRAW: Bool
     @State private var original: OriginalPhotoExporter?
     @State private var originalFile: OriginalFileExporter
     init(session: EditorSession) {
         self.session = session
+        self.originalSourceURL = nil
         isRAW = session.photo.sourceDescription?.isRAW == true
         _originalFile = State(initialValue: OriginalFileExporter(
             data: session.photo.data, filename: session.sourceFilename,
@@ -19,6 +21,7 @@ struct ExportPanel: View {
     }
     init(originalURL: URL, sourceFilename: String? = nil) {
         session = nil
+        originalSourceURL = originalURL
         isRAW = UTType(filenameExtension: originalURL.pathExtension)?.conforms(to: .rawImage) == true
         _originalFile = State(initialValue: OriginalFileExporter(
             source: originalURL, filename: sourceFilename))
@@ -39,17 +42,24 @@ struct ExportPanel: View {
     }
     @State private var expected = ""
     @AppStorage(PhotoExporter.qualityStorageKey) private var quality = PhotoExporter.QualityPreset.high.rawValue
+    @AppStorage(PhotoExporter.hideLocationStorageKey) private var hideLocation = false
     @State private var detent = PresentationDetent.fraction(0.84)
     @State private var retry = 0
     @State private var url: URL?
+    @State private var renderedWidth = 0
+    @State private var renderedHeight = 0
+    @State private var renderedBase: RenderBase?
     @State private var dimensions = ""
     @State private var failure: String?
     @State private var saving = false
     @State private var saved = false
     @State private var saveFailure: String?
     @State private var renderTask: Task<(URL, Int, Int), Error>?
-    private struct Request: Hashable {
+    private struct RenderBase: Equatable {
         let format: String, size: String, quality: Double, retry: Int, original: Bool
+    }
+    private struct Request: Hashable {
+        let format: String, size: String, quality: Double, retry: Int, original: Bool, hideLocation: Bool
     }
 
     var body: some View {
@@ -90,7 +100,8 @@ struct ExportPanel: View {
                     }
                     Section(String(localized: "export.format", defaultValue: "Format")) {
                         Group {
-                            ExportFormatControls(format: $format, quality: $quality)
+                            ExportFormatControls(
+                                format: $format, quality: $quality, hideLocation: $hideLocation)
                             exportStatus
                         }
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
@@ -123,7 +134,8 @@ struct ExportPanel: View {
             }
             .task(
                 id: Request(
-                    format: format.rawValue, size: size.rawValue, quality: quality, retry: retry, original: exportsOriginal)
+                    format: format.rawValue, size: size.rawValue, quality: quality, retry: retry,
+                    original: exportsOriginal, hideLocation: hideLocation)
             ) {
                 await prepareExport()
             }
@@ -212,18 +224,73 @@ struct ExportPanel: View {
         }
     }
     private func prepareExport() async {
+        let requestedSize = size
+        let requestedFormat = format
+        let requestedQuality = quality
+        let requestedOriginal = exportsOriginal
+        let requestedHideLocation = hideLocation
+        let base = RenderBase(
+            format: requestedFormat.rawValue, size: requestedSize.rawValue,
+            quality: requestedQuality, retry: retry, original: requestedOriginal)
+
+        // Fast path: when only Hide Location toggled on a ready processed export, rewrite
+        // EXIF/GPS headers losslessly without re-running the Metal film pipeline.
+        if !requestedOriginal, let existingURL = url, renderedBase == base,
+            FileManager.default.fileExists(atPath: existingURL.path)
+        {
+            saved = false
+            saveFailure = nil
+            let sourceData = session?.photo.data
+                ?? originalSourceURL.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+            let sourceType = session?.photo.sourceType
+                ?? originalSourceURL.flatMap { PhotoSource.typeHint(for: $0) }
+            let width = renderedWidth
+            let height = renderedHeight
+            let previous = renderTask
+            previous?.cancel()
+            let job = Task.detached(priority: .userInitiated) { () -> (URL, Int, Int) in
+                if let previous { _ = await previous.result }
+                try Task.checkCancellation()
+                let updated = try PhotoExporter.rewritingGPS(
+                    at: existingURL, format: requestedFormat, quality: requestedQuality,
+                    sourceData: sourceData, sourceType: sourceType,
+                    includeGPS: !requestedHideLocation)
+                return (updated, width, height)
+            }
+            renderTask = job
+            do {
+                let result = try await withTaskCancellationHandler {
+                    try await job.value
+                } onCancel: {
+                    job.cancel()
+                }
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: result.0)
+                    return
+                }
+                url = result.0
+                let fileBytes = (try? result.0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                let sizeText = fileBytes.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+                dimensions = result.1 > 0 && result.2 > 0
+                    ? ExportSizePicker.describe(width: result.1, height: result.2) + sizeText : ""
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                // Fall through to full export on unexpected metadata rewrite failure.
+            }
+        }
+
         let previousURL = url
         url = nil
+        renderedBase = nil
+        renderedWidth = 0
+        renderedHeight = 0
         dimensions = ""
         failure = nil
         saved = false
         saveFailure = nil
         let previous = renderTask
         previous?.cancel()
-        let requestedSize = size
-        let requestedFormat = format
-        let requestedQuality = quality
-        let requestedOriginal = exportsOriginal
         let job = Task {
             if let previous { _ = await previous.result }
             if let previousURL { try? FileManager.default.removeItem(at: previousURL) }
@@ -231,11 +298,13 @@ struct ExportPanel: View {
             if requestedOriginal { return try await originalFile.export() }
             if let session {
                 return try await session.export(
-                    size: requestedSize, format: requestedFormat, quality: requestedQuality)
+                    size: requestedSize, format: requestedFormat, quality: requestedQuality,
+                    includeGPS: !requestedHideLocation)
             }
             guard let original else { throw PhotoExporter.Failure.render }
             return try await original.export(
-                size: requestedSize, format: requestedFormat, quality: requestedQuality)
+                size: requestedSize, format: requestedFormat, quality: requestedQuality,
+                includeGPS: !requestedHideLocation)
         }
         renderTask = job
         do {
@@ -249,6 +318,9 @@ struct ExportPanel: View {
                 return
             }
             url = result.0
+            renderedBase = base
+            renderedWidth = result.1
+            renderedHeight = result.2
             let fileBytes = (try? result.0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
             let sizeText = fileBytes.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
             dimensions = result.1 > 0 && result.2 > 0

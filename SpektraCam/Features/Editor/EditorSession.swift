@@ -62,8 +62,16 @@ import OSLog
     @ObservationIgnored private var originalRenderTask: Task<Void, Never>?
     @ObservationIgnored private var originalRenderRevision: UInt64 = 0
     @ObservationIgnored private var originalRenderEpoch = UUID()
-    private var undoStack: [EditRecipe] = []
-    private var redoStack: [EditRecipe] = []
+    private var undoStack: [EditRecipe?] = []
+    private var redoStack: [EditRecipe?] = []
+    private struct CachedPreviewFrame {
+        let processingRecipe: EditRecipe
+        let maximum: Int
+        let precision: RenderPrecision
+        let image: CGImage
+        let histogram: PhotoHistogram
+    }
+    @ObservationIgnored private var previewFrameCache: [CachedPreviewFrame] = []
     private var lastChange = Date.distantPast
     private var lastKey = ""
     @ObservationIgnored private var interactionKey: String?
@@ -76,7 +84,8 @@ import OSLog
     @ObservationIgnored private var activeGroupDepth = 0
     @ObservationIgnored private var activeGroupPushedUndo = false
 
-    @ObservationIgnored var recipeDidChange: ((EditRecipe, Bool) -> Void)?
+    @ObservationIgnored var recipeDidChange: ((EditRecipe?, Bool) -> Void)?
+    @ObservationIgnored var historyDidChange: ((PhotoHistorySnapshot, Bool) -> Void)?
 
     init(
         photo: ImportedPhoto, recipe restored: EditRecipe? = nil, luts: LUTLibrary? = nil,
@@ -133,10 +142,10 @@ import OSLog
         luts?.registerRemoval(id) { [weak self] ids in self?.removeLUTReferences(ids) }
     }
     private func removeLUTReferences(_ ids: Set<String>) {
-        undoStack = undoStack.map { $0.removingLUTs(ids) }
-        redoStack = redoStack.map { $0.removingLUTs(ids) }
+        undoStack = undoStack.map { $0?.removingLUTs(ids) }
+        redoStack = redoStack.map { $0?.removingLUTs(ids) }
         recipe = recipe.removingLUTs(ids)
-        recipeDidChange?(recipe, true)
+        notifyStateChanged(immediate: true)
         renderFilmIfNeeded()
     }
     deinit {
@@ -148,38 +157,113 @@ import OSLog
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     var usedLUTIdentifiers: Set<String> {
-        (undoStack + redoStack + [recipe]).reduce(into: Set<String>()) {
+        let entries: [EditRecipe] = (undoStack + redoStack).compactMap { $0 } + [recipe]
+        return entries.reduce(into: Set<String>()) {
             $0.formUnion($1.look.identifiers)
         }
     }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var hasEdits: Bool {
-        recipe != uneditedRecipe
+    private var photoImageSize: CGSize { CGSize(width: photo.width, height: photo.height) }
+    var canResetCrop: Bool {
+        recipe.canResetCrop(imageSize: photoImageSize)
+    }
+    var hasEditorEdits: Bool {
+        recipe.hasActiveEditorEdits
     }
     var hasDarkroomEdits: Bool {
-        recipe.has(.darkroom)
+        recipe.hasAnyDarkroomEdits
+    }
+    var hasEdits: Bool {
+        recipe.hasAnyMeaningfulEdits(imageSize: photoImageSize)
     }
     var uprightSize: CGSize {
         recipe.geometry.quarterTurns % 2 == 0
             ? CGSize(width: photo.width, height: photo.height)
             : CGSize(width: photo.height, height: photo.width)
     }
-    func resetAll() {
-        rememberedFilmEdgeLayout = nil
-        transferredCleanDistress = nil
-        hasExplicitSurfaceDistress = false
-        preFilmEdgeCrop = nil
-        update(key: "reset") { $0 = uneditedRecipe }
+
+    private func historyEntry(for candidate: EditRecipe) -> EditRecipe? {
+        candidate.hasAnyMeaningfulEdits(imageSize: photoImageSize) ? candidate : nil
     }
+
+    private func resolvedRecipe(from entry: EditRecipe?) -> EditRecipe {
+        entry ?? uneditedRecipe
+    }
+
+    private func trimUndoHistory() {
+        let cap = max(1, UndoHistorySettings.maxSteps)
+        if undoStack.count > cap {
+            undoStack.removeFirst(undoStack.count - cap)
+        }
+        if redoStack.count > cap {
+            redoStack.removeFirst(redoStack.count - cap)
+        }
+    }
+
+    var currentHistorySnapshot: PhotoHistorySnapshot {
+        let stored = hasEdits ? recipe : nil
+        let renderKey: String
+        if let stored, let data = try? LibraryPhoto.recipeData(stored) {
+            renderKey = LibraryPhoto.key(data)
+        } else {
+            renderKey = "original"
+        }
+        return PhotoHistorySnapshot(renderKey: renderKey, undo: undoStack, redo: redoStack)
+    }
+
+    func restoreHistorySnapshot(_ snapshot: PhotoHistorySnapshot) {
+        undoStack = snapshot.undo
+        redoStack = snapshot.redo
+        trimUndoHistory()
+        luts?.protect(id, ids: usedLUTIdentifiers)
+    }
+
+    private func notifyStateChanged(immediate: Bool) {
+        let stored = hasEdits ? recipe : nil
+        recipeDidChange?(stored, immediate)
+        historyDidChange?(currentHistorySnapshot, immediate)
+    }
+
+    func resetCrop() {
+        guard canResetCrop else { return }
+        preFilmEdgeCrop = recipe.filmEdgeLayout != nil ? CropSelection() : nil
+        performDiscrete(key: "crop.reset.menu") {
+            $0 = $0.resettingCrop(imageSize: photoImageSize)
+        }
+    }
+
+    func resetEditor() {
+        guard hasEditorEdits else { return }
+        performDiscrete(key: "editor.reset") {
+            $0 = $0.resettingEditorEdits(
+                unedited: uneditedRecipe, isRAW: photo.rawTemperature != nil)
+        }
+    }
+
     func resetDarkroom() {
+        guard hasDarkroomEdits else { return }
         rememberedFilmEdgeLayout = nil
         transferredCleanDistress = nil
         hasExplicitSurfaceDistress = false
         preFilmEdgeCrop = nil
         performDiscrete(key: "darkroom.reset") {
-            $0 = $0.taking([.darkroom], from: EditRecipe(), rawTarget: photo.rawTemperature != nil)
+            $0 = $0.resettingDarkroomEdits(
+                isRAW: photo.rawTemperature != nil, imageSize: photoImageSize)
         }
+    }
+
+    func revertToOriginal() {
+        guard hasEdits else { return }
+        rememberedFilmEdgeLayout = nil
+        transferredCleanDistress = nil
+        hasExplicitSurfaceDistress = false
+        preFilmEdgeCrop = nil
+        performDiscrete(key: "history.revert") { $0 = uneditedRecipe }
+    }
+
+    func resetAll() {
+        revertToOriginal()
     }
     func markSurfaceDistressEdited(_ distress: FilmEdgeDistress?) {
         guard let distress else {
@@ -212,7 +296,7 @@ import OSLog
             lastKey = ""
             if activeGroupPushedUndo {
                 activeGroupPushedUndo = false
-                recipeDidChange?(recipe, true)
+                notifyStateChanged(immediate: true)
             }
         }
     }
@@ -224,7 +308,7 @@ import OSLog
         if activeGroupPushedUndo {
             activeGroupPushedUndo = false
             if let previous = undoStack.popLast() {
-                restoreHistory(previous)
+                restoreHistory(resolvedRecipe(from: previous))
             }
         }
     }
@@ -347,7 +431,7 @@ import OSLog
             // UIKit can send a final valueChanged after touch-up. Keep it in the same undo group.
             // The next touch-down starts a new group.
             scheduleRefinement()
-            recipeDidChange?(recipe, true)
+            notifyStateChanged(immediate: true)
         }
     }
     /// Group finishing gestures without cancelling or rescheduling the film renderer.
@@ -357,26 +441,30 @@ import OSLog
             lastKey = ""
         } else if presentationInteractionKey == key {
             presentationInteractionKey = nil
-            recipeDidChange?(recipe, true)
+            notifyStateChanged(immediate: true)
         }
     }
     func update(key: String, _ change: (inout EditRecipe) -> Void) {
         var next = recipe
         change(&next)
-        next.constrainFilmEdgeCrop(imageSize: CGSize(width: photo.width, height: photo.height))
+        next.constrainFilmEdgeCrop(imageSize: photoImageSize)
         next.removeDefaultOverrides()
+        if !next.hasAnyMeaningfulEdits(imageSize: photoImageSize) {
+            next = uneditedRecipe
+        }
         guard next != recipe else { return }
         let now = Date()
+        let isDiscrete = key.hasPrefix("discrete.")
         if activeGroupDepth > 0 {
             if !activeGroupPushedUndo {
-                undoStack.append(recipe)
-                if undoStack.count > 100 { undoStack.removeFirst() }
+                undoStack.append(historyEntry(for: recipe))
+                trimUndoHistory()
                 activeGroupPushedUndo = true
             }
         } else if lastKey != key || (interactionKey != key && presentationInteractionKey != key
             && now.timeIntervalSince(lastChange) > 0.4) {
-            undoStack.append(recipe)
-            if undoStack.count > 100 { undoStack.removeFirst() }
+            undoStack.append(historyEntry(for: recipe))
+            trimUndoHistory()
         }
         redoStack.removeAll()
         lastKey = key
@@ -390,7 +478,7 @@ import OSLog
         }
         hasExplicitSurfaceDistress = next.distress != nil
             || (next.filmEdgeLayout.map { !$0.distress.isUntouchedDefaultLab } ?? false)
-        recipeDidChange?(recipe, false)
+        notifyStateChanged(immediate: isDiscrete && activeGroupDepth == 0)
         if changedFilm && !(isDarkroomActive && next.needsDarkroomRender) {
             // Numeric entry, stock changes and switches also deserve a quick first result.
             if interactionKey == nil { scheduleRefinement() }
@@ -418,7 +506,7 @@ import OSLog
     }
     func export(
         size: PhotoExporter.Size, format: PhotoExporter.Format, quality: Double,
-        allowOvercommit: Bool = false
+        allowOvercommit: Bool = false, includeGPS: Bool? = nil
     ) async throws -> (
         URL, Int, Int
     ) {
@@ -434,6 +522,7 @@ import OSLog
         try Task.checkCancellation()
         // Keep the visible snapshot while the sheet owns the screen. Release larger
         // intermediate proxies before allocating the full-resolution export graph.
+        previewFrameCache.removeAll()
         let previousSource = filmSource
         filmSource = photo.preview
         renderedSource = photo.preview
@@ -442,7 +531,8 @@ import OSLog
         renderedPreviewMaximum = 0
         await GeometryWorker.shared.discard(previousSource)
         return try await filmRenderer.export(
-            snapshot, size: size, format: format, quality: quality, allowOvercommit: allowOvercommit
+            snapshot, size: size, format: format, quality: quality,
+            allowOvercommit: allowOvercommit, includeGPS: includeGPS
         )
     }
     func filmEdgePreview(
@@ -501,23 +591,61 @@ import OSLog
         renderFilmIfNeeded()
     }
     func suspendForBackground() {
+        previewFrameCache.removeAll()
         cancelRendering()
         filmRenderFailed = false
         renderFailed = false
     }
     func undo() {
         guard let previous = undoStack.popLast() else { return }
-        redoStack.append(recipe)
-        restoreHistory(previous)
+        redoStack.append(historyEntry(for: recipe))
+        trimUndoHistory()
+        restoreHistory(resolvedRecipe(from: previous))
     }
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(recipe)
-        restoreHistory(next)
+        undoStack.append(historyEntry(for: recipe))
+        trimUndoHistory()
+        restoreHistory(resolvedRecipe(from: next))
+    }
+    private func cacheSettledPreviewFrame(
+        processingRecipe: EditRecipe, maximum: Int, precision: RenderPrecision,
+        image: CGImage, histogram: PhotoHistogram
+    ) {
+        let limit = UndoHistorySettings.previewFrameCacheLimit()
+        guard limit > 0 else {
+            if !previewFrameCache.isEmpty { previewFrameCache.removeAll() }
+            return
+        }
+        previewFrameCache.removeAll {
+            $0.processingRecipe == processingRecipe && $0.maximum == maximum
+                && $0.precision == precision
+        }
+        previewFrameCache.append(
+            CachedPreviewFrame(
+                processingRecipe: processingRecipe, maximum: maximum, precision: precision,
+                image: image, histogram: histogram))
+        while previewFrameCache.count > limit {
+            previewFrameCache.removeFirst()
+        }
+    }
+    private func cachedPreviewFrame(
+        for processingRecipe: EditRecipe, maximum: Int, precision: RenderPrecision
+    ) -> CachedPreviewFrame? {
+        guard let index = previewFrameCache.lastIndex(where: {
+            $0.processingRecipe == processingRecipe && $0.maximum == maximum
+                && $0.precision == precision
+        }) else { return nil }
+        let hit = previewFrameCache.remove(at: index)
+        previewFrameCache.append(hit)
+        return hit
     }
     private func restoreHistory(_ saved: EditRecipe) {
         var next = saved
-        next.constrainFilmEdgeCrop(imageSize: CGSize(width: photo.width, height: photo.height))
+        next.constrainFilmEdgeCrop(imageSize: photoImageSize)
+        if !next.hasAnyMeaningfulEdits(imageSize: photoImageSize) {
+            next = uneditedRecipe
+        }
         let processingChanged = recipe.processingRecipe != next.processingRecipe
         let geometryChanged = recipe.geometry != next.geometry || recipe.crop != next.crop
         activeGroupPushedUndo = false
@@ -528,9 +656,37 @@ import OSLog
         hasExplicitSurfaceDistress = next.distress != nil
             || (next.filmEdgeLayout.map { !$0.distress.isUntouchedDefaultLab } ?? false)
         recipe = next
-        recipeDidChange?(recipe, true)
+        notifyStateChanged(immediate: true)
         lastKey = ""
         if processingChanged {
+            let targetMax = PreviewQuality.editorMaximum
+            let targetPrecision = RenderPrecision.resolved(
+                sourcePrefersDeep: sourcePrefersDeep, use: .output)
+            if let cached = cachedPreviewFrame(
+                for: next.processingRecipe, maximum: targetMax, precision: targetPrecision)
+            {
+                settleTask?.cancel()
+                settleTask = nil
+                waitingToRefine = false
+                frameTask?.cancel()
+                frameTask = nil
+                filmTask?.cancel()
+                filmTask = nil
+                filmEpoch = UUID()
+                isProcessingFilm = false
+                isRefiningPreview = false
+                filmRenderFailed = false
+                filmSource = cached.image
+                filmHistogram = cached.histogram
+                renderedFilmRecipe = cached.processingRecipe
+                renderedPreviewMaximum = cached.maximum
+                renderedPrecision = cached.precision
+                effectivePreviewMaximum = cached.maximum
+                previewWasReduced = false
+                hasFilmPreview = true
+                renderGeometry()
+                return
+            }
             scheduleRefinement()
             renderFilmIfNeeded()
         }
@@ -772,6 +928,11 @@ import OSLog
                     previewWasReduced = actualMaximum < maximum
                     hasFilmPreview = true
                     isRefiningPreview = refiningCurrent
+                    if precisionUse == .output && actualMaximum == maximum {
+                        cacheSettledPreviewFrame(
+                            processingRecipe: requested, maximum: maximum, precision: precision,
+                            image: image, histogram: stats)
+                    }
                     renderGeometry()
                 } catch {
                     guard !Task.isCancelled, filmEpoch == epoch else { return }
@@ -802,6 +963,7 @@ import OSLog
     }
 
     func cancelRendering() {
+        previewFrameCache.removeAll()
         edgeEpoch = UUID()
         edgeTask?.cancel()
         edgeTask = nil

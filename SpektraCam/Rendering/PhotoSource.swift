@@ -405,11 +405,12 @@ nonisolated enum PhotoSource {
     }
 
     /// Copy capture facts only. Pixel-dependent RAW, HDR and thumbnail tags cannot describe a new SDR render.
-    static func exportProperties(_ data: Data, typeHint: String?) -> [CFString: Any] {
+    static func exportProperties(_ data: Data, typeHint: String?, includeGPS: Bool = true) -> [CFString: Any] {
         guard let source = imageSource(data, typeHint: typeHint) else { return [:] }
         let p = captureProperties(source, data: data)
         var result: [CFString: Any] = [:]
-        if let gps = p[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+        if includeGPS,
+            let gps = p[kCGImagePropertyGPSDictionary] as? [CFString: Any],
             let lat = gps[kCGImagePropertyGPSLatitude] as? Double,
             let lon = gps[kCGImagePropertyGPSLongitude] as? Double,
             lat.isFinite, lon.isFinite, (0...90).contains(lat), (0...180).contains(lon),

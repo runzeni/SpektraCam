@@ -157,7 +157,7 @@ final class FormulaTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo.revert"].waitForExistence(timeout: 10))
         app.buttons["photo.revert"].tap()
         app.buttons["Revert to Original"].tap()
-        expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: app.buttons["photo.revert"])
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["photo.compare"])
         waitForExpectations(timeout: 10)
         app.buttons["photo.info"].tap()
         let importButton = app.buttons["photo.formula.import"]
@@ -176,7 +176,7 @@ final class FormulaTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo.formula.Tree test"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["photo.info"].label.contains("Original"))
         XCTAssertFalse(app.buttons["photo.formula.save"].isEnabled)
-        XCTAssertFalse(app.buttons["photo.revert"].isEnabled)
+        XCTAssertFalse(app.buttons["photo.compare"].exists)
         app.buttons["photo.info"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         waitForEdited(1, in: app)

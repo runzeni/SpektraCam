@@ -25,6 +25,7 @@ struct PhotoDetailView: View {
     @State private var rawTemperature: Double?
     @State private var export: ExportRequest?
     @State private var working = false
+    @State private var historyWorking = false
     @State private var failure: String?
     @State private var layout = WorkspaceLayout.stacked
     @State private var viewportSize = CGSize(width: 393, height: 800)
@@ -188,6 +189,9 @@ struct PhotoDetailView: View {
                 sourceLens = lens
                 library.resolveLocationIfNeeded(for: photo.id)
             }
+        }
+        .task(id: "\(selectedID)-\(photo?.renderKey ?? "")") {
+            await library.loadHistory(for: selectedID)
         }
         .onChange(of: selectedID) { _, _ in
             image = nil
@@ -363,10 +367,13 @@ struct PhotoDetailView: View {
         }
         AdaptiveToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItemGroup(placement: .bottomBar) {
-            PhotoRevertButton(
-                canRevert: !working && photo?.hasEdits == true,
-                action: revertPhoto
+            WorkspaceHistoryMenu(
+                title: String(localized: "editor.history", defaultValue: "History"),
+                identifier: "photo.revert",
+                placement: .systemBar,
+                sections: photoHistorySections
             )
+            .disabled(working || !canOpenPhotoHistory)
             PhotoDeleteButton(
                 canDelete: !working && photo != nil,
                 action: deletePhoto
@@ -376,6 +383,44 @@ struct PhotoDetailView: View {
     }
     private var savedRecipe: EditRecipe? {
         photo?.recipeData.flatMap { try? JSONDecoder().decode(EditRecipe.self, from: $0) }
+    }
+    private var photoHistory: PhotoHistorySnapshot? {
+        library.cachedHistory(for: selectedID)
+    }
+    private var canOpenPhotoHistory: Bool {
+        photo?.hasEdits == true || photoHistory?.canUndo == true || photoHistory?.canRedo == true
+    }
+    private var photoHistorySections: [[WorkspaceHistoryItem]] {
+        let recipe = savedRecipe
+        let imageSize = photo.map { CGSize(width: $0.metadata.width, height: $0.metadata.height) } ?? .zero
+        return WorkspaceHistoryMenu.masterSections(
+            canUndo: photoHistory?.canUndo == true,
+            canRedo: photoHistory?.canRedo == true,
+            canResetCrop: recipe?.canResetCrop(imageSize: imageSize) == true,
+            canResetEditor: recipe?.hasActiveEditorEdits == true,
+            canResetDarkroom: recipe?.hasAnyDarkroomEdits == true,
+            canRevertToOriginal: photo?.hasEdits == true,
+            undo: { runPhotoHistoryAction { try await library.undoPhoto($0) } },
+            redo: { runPhotoHistoryAction { try await library.redoPhoto($0) } },
+            resetCrop: { runPhotoHistoryAction { try await library.resetPhotoCrop($0) } },
+            resetEditor: { runPhotoHistoryAction { try await library.resetPhotoEditor($0) } },
+            resetDarkroom: { runPhotoHistoryAction { try await library.resetPhotoDarkroom($0) } },
+            revertToOriginal: { runPhotoHistoryAction { try await library.revertPhotoToOriginal($0) } }
+        )
+    }
+    private func runPhotoHistoryAction(_ action: @escaping @MainActor (UUID) async throws -> Void) {
+        let id = selectedID
+        guard !working && !historyWorking else { return }
+        historyWorking = true
+        Task {
+            defer { historyWorking = false }
+            do {
+                try await action(id)
+                Haptics.selection()
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
     }
     private func loadPreview() async {
         guard let photo else { return }
@@ -401,17 +446,8 @@ struct PhotoDetailView: View {
             }
         } catch { if !Task.isCancelled { histogram = .empty } }
     }
-    private func revertPhoto() {
-        working = true
-        Task {
-            defer { working = false }
-            do { try await library.revert([selectedID]) } catch {
-                failure = error.localizedDescription
-            }
-        }
-    }
     private func deletePhoto() {
-        guard !working else { return }
+        guard !working && !historyWorking else { return }
         let id = selectedID
         let album = photos.map(\.id)
         let index = album.firstIndex(of: id) ?? 0
@@ -426,7 +462,7 @@ struct PhotoDetailView: View {
         }
     }
     private func prepareEditor(exporting: Bool) {
-        guard !working, let photo else { return }
+        guard !working && !historyWorking, let photo else { return }
         showOriginal = false
         do {
             let recipe = try library.recipe(photo.id)
@@ -461,8 +497,17 @@ struct PhotoDetailView: View {
                         export = ExportRequest(
                             session: session, originalURL: library.files.sourceURL(photo), sourceFilename: photo.filename)
                     } else {
+                        let historySnapshot = await library.loadHistory(for: photo.id)
+                        guard selectedID == photo.id else {
+                            working = false
+                            return
+                        }
+                        session.restoreHistorySnapshot(historySnapshot)
                         session.recipeDidChange = { recipe, immediate in
                             library.queueRecipe(recipe, for: photo.id, immediate: immediate)
+                        }
+                        session.historyDidChange = { snapshot, immediate in
+                            library.updateHistory(snapshot, for: photo.id, persist: immediate)
                         }
                         working = false
                         openEditor(session, photo.id, photo.locationName)
@@ -540,36 +585,6 @@ private struct PhotoBanner: View {
                 if photo.hasEdits { PhotoBadge(symbol: PhotoBadge.editedSymbol, compact: true) }
             }
         }.lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-    }
-}
-
-private struct PhotoRevertButton: View {
-    let canRevert: Bool
-    let action: () -> Void
-    @State private var confirmRevert = false
-
-    var body: some View {
-        Button {
-            confirmRevert = true
-        } label: {
-            Label(
-                String(localized: "common.revert", defaultValue: "Revert"),
-                systemImage: "arrow.uturn.backward")
-        }
-        .accessibilityLabel(String(localized: "common.revert", defaultValue: "Revert"))
-        .accessibilityIdentifier("photo.revert")
-        .disabled(!canRevert)
-        .confirmationDialog(
-            String(localized: "photo.revert_confirm", defaultValue: "Revert to original?"),
-            isPresented: $confirmRevert,
-            titleVisibility: .visible
-        ) {
-            Button(
-                String(localized: "library.revert_to_original", defaultValue: "Revert to Original"),
-                role: .destructive,
-                action: action
-            )
-        }
     }
 }
 

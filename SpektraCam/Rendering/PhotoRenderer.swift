@@ -1694,19 +1694,21 @@ actor PhotoRenderer {
         _ recipe: EditRecipe, size: PhotoExporter.Size, format: PhotoExporter.Format,
         quality: Double,
         allowOvercommit: Bool = false,
-        admittedPlan: RenderMemoryBudget.Plan? = nil
+        admittedPlan: RenderMemoryBudget.Plan? = nil,
+        includeGPS: Bool? = nil
     )
         async throws -> (URL, Int, Int)
     {
         try await RenderPrecision.withContext(sourcePrefersDeep: sourcePrefersDeep, use: .output) {
             try await exportBody(
                 recipe, size: size, format: format, quality: quality,
-                allowOvercommit: allowOvercommit, admittedPlan: admittedPlan)
+                allowOvercommit: allowOvercommit, admittedPlan: admittedPlan, includeGPS: includeGPS)
         }
     }
     private func exportBody(
         _ recipe: EditRecipe, size: PhotoExporter.Size, format: PhotoExporter.Format,
-        quality: Double, allowOvercommit: Bool, admittedPlan: RenderMemoryBudget.Plan?
+        quality: Double, allowOvercommit: Bool, admittedPlan: RenderMemoryBudget.Plan?,
+        includeGPS: Bool?
     ) async throws -> (URL, Int, Int) {
         syncPrecision()
         if exportKey != recipe || exportSize != size { exportImage = nil }
@@ -1763,7 +1765,7 @@ actor PhotoRenderer {
         let url = try PhotoExporter.write(
             image, format: format, quality: quality,
             sourceData: data, sourceType: sourceType, sourceFilename: sourceFilename,
-            captureDate: captureDate)
+            captureDate: captureDate, includeGPS: includeGPS)
         if Task.isCancelled {
             try? FileManager.default.removeItem(at: url)
             throw CancellationError()

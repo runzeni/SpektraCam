@@ -36,6 +36,8 @@ struct AppInformationView: View {
     @AppStorage(PhotoExporter.formatStorageKey) private var defaultExportFormat = PhotoExporter.Format.jpeg.rawValue
     @AppStorage(PhotoExporter.qualityStorageKey) private var defaultExportQuality = PhotoExporter.QualityPreset.high.rawValue
     @AppStorage(PhotoExporter.namingStorageKey) private var defaultExportNaming = PhotoExporter.ExportNamingMode.spektraCam.rawValue
+    @AppStorage(PhotoExporter.hideLocationStorageKey) private var defaultHideLocation = false
+    @AppStorage(UndoHistorySettings.storageKey) private var maxUndoSteps = UndoHistorySettings.Preset.automatic.rawValue
     @Environment(\.appAccent) private var accent
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -276,6 +278,11 @@ struct AppInformationView: View {
                     }
                     .id(accent)
                     .accessibilityIdentifier("about.exportNaming")
+                    Toggle(
+                        String(localized: "export.hide_location", defaultValue: "Hide location"),
+                        isOn: $defaultHideLocation
+                    )
+                    .accessibilityIdentifier("about.exportHideLocation")
                 }
                 Section(String(localized: "about.performance", defaultValue: "Performance")) {
                     previewPicker(
@@ -318,6 +325,24 @@ struct AppInformationView: View {
                             localized: "about.render_precision_note",
                             defaultValue:
                                 "Automatic uses 16-bit for live edits and 32-bit for settled previews and exports."
+                        ))
+                    Picker(
+                        String(
+                            localized: "about.max_undo_steps",
+                            defaultValue: "Max undo steps"),
+                        selection: $maxUndoSteps
+                    ) {
+                        ForEach(UndoHistorySettings.Preset.allCases) { preset in
+                            Text(preset.title()).tag(preset.rawValue)
+                        }
+                    }
+                    .id(accent)
+                    .accessibilityIdentifier("about.maxUndoSteps")
+                    footnote(
+                        String(
+                            localized: "about.max_undo_steps_note",
+                            defaultValue:
+                                "Automatic scales undo history and preview caching to this device’s memory."
                         ))
                 }
                 Section(String(localized: "about.authors", defaultValue: "Authors")) {

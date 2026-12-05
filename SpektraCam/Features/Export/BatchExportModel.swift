@@ -16,7 +16,7 @@ import UIKit
     typealias Export =
         @Sendable (BatchExportItem, PhotoExporter.Size, PhotoExporter.Format, Double) async throws
         -> URL
-    private let export: Export
+    private let customExport: Export?
     private let owner = UUID()
     var outcomes: [UUID: Outcome] = [:]
     var activeID: UUID?
@@ -54,9 +54,12 @@ import UIKit
             directory: Bundle.main.resourceURL!,
             luts: library.luts.directory, resources: library.images.resources)
         self.worker = worker
-        self.export = export ?? { try await worker.export($0, size: $1, format: $2, quality: $3) }
+        self.customExport = export
     }
-    func start(size: PhotoExporter.Size, format: PhotoExporter.Format, quality: Double, save: Bool)
+    func start(
+        size: PhotoExporter.Size, format: PhotoExporter.Format, quality: Double, save: Bool,
+        hideLocation: Bool = false
+    )
     {
         guard !running else { return }
         running = true
@@ -81,7 +84,14 @@ import UIKit
                 outcomes[item.id] = nil
                 var produced: URL?
                 do {
-                    let url = try await export(item, size, format, quality)
+                    let url: URL
+                    if let customExport {
+                        url = try await customExport(item, size, format, quality)
+                    } else {
+                        url = try await worker.export(
+                            item, size: size, format: format, quality: quality,
+                            includeGPS: !hideLocation)
+                    }
                     produced = url
                     try Task.checkCancellation()
                     if save {

@@ -14,36 +14,12 @@
       },
       "shouldTranslate" : false
     },
-    "120" : {},
-    "135" : {},
-    "DNG" : {
-      "comment" : "Fixed brand, acronym or mathematical notation. Do not translate.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DNG"
-          }
-        }
-      },
-      "shouldTranslate" : false
+    "120" : {
+
     },
-    "Not starred" : {},
-    "SpektraCam" : {
-      "comment" : "Fixed brand, acronym or mathematical notation. Do not translate.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraCam"
-          }
-        }
-      },
-      "shouldTranslate" : false
+    "135" : {
+
     },
-    "Starred" : {},
     "about.about" : {
       "comment" : "About interface text.",
       "extractionState" : "manual",
@@ -354,6 +330,39 @@
         }
       }
     },
+    "about.max_undo_steps" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Max undo steps"
+          }
+        }
+      }
+    },
+    "about.max_undo_steps_note" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Automatic scales undo history and preview caching to this device’s memory."
+          }
+        }
+      }
+    },
+    "about.max_undo_steps.auto" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Automatic (%lld)"
+          }
+        }
+      }
+    },
     "about.new_edit_defaults" : {
       "localizations" : {
         "en" : {
@@ -489,6 +498,22 @@
         }
       }
     },
+    "about.render_precision_note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic uses 16-bit for live edits and 32-bit for settled previews and exports."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动模式在实时调节时使用 16 位，稳定预览与导出使用 32 位。"
+          }
+        }
+      }
+    },
     "about.render_precision.16bit" : {
       "comment" : "About interface text.",
       "extractionState" : "manual",
@@ -539,22 +564,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动"
-          }
-        }
-      }
-    },
-    "about.render_precision_note" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Automatic uses 16-bit for live edits and 32-bit for settled previews and exports."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动模式在实时调节时使用 16 位，稳定预览与导出使用 32 位。"
           }
         }
       }
@@ -3275,6 +3284,24 @@
         }
       }
     },
+    "crop.aspect.super8Camera" : {
+      "comment" : "Crop interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super 8 · camera 5.79×4.01 mm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super 8 · 摄影画幅 5.79×4.01 mm"
+          }
+        }
+      }
+    },
     "crop.aspect.super16ARRI" : {
       "comment" : "Crop interface text.",
       "extractionState" : "manual",
@@ -3307,24 +3334,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Super 35 · ANSI 24.9×18.7 mm"
-          }
-        }
-      }
-    },
-    "crop.aspect.super8Camera" : {
-      "comment" : "Crop interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Super 8 · camera 5.79×4.01 mm"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Super 8 · 摄影画幅 5.79×4.01 mm"
           }
         }
       }
@@ -4185,22 +4194,6 @@
         }
       }
     },
-    "darkroom.clean.match_paper" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Match paper"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "匹配相纸比例"
-          }
-        }
-      }
-    },
     "darkroom.clean_print" : {
       "comment" : "Darkroom print layout interface. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -4215,6 +4208,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "普通印相"
+          }
+        }
+      }
+    },
+    "darkroom.clean.match_paper" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match paper"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配相纸比例"
           }
         }
       }
@@ -6252,6 +6261,19 @@
         }
       }
     },
+    "DNG" : {
+      "comment" : "Fixed brand, acronym or mathematical notation. Do not translate.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DNG"
+          }
+        }
+      },
+      "shouldTranslate" : false
+    },
     "editor.adjust" : {
       "comment" : "Editor interface text.",
       "extractionState" : "manual",
@@ -6572,6 +6594,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重置裁切"
+          }
+        }
+      }
+    },
+    "editor.reset_editor_edits" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset Editor Edits"
           }
         }
       }
@@ -6931,6 +6964,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "格式"
+          }
+        }
+      }
+    },
+    "export.hide_location" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide location"
           }
         }
       }
@@ -8012,6 +8056,24 @@
         }
       }
     },
+    "formula.import_action" : {
+      "comment" : "Formulae: import formula menu trigger in the floating info panel.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Formula"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入配方"
+          }
+        }
+      }
+    },
     "formula.import.add" : {
       "comment" : "Formulae: sharing and importing. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -8174,24 +8236,6 @@
         }
       }
     },
-    "formula.import_action" : {
-      "comment" : "Formulae: import formula menu trigger in the floating info panel.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Import Formula"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "导入配方"
-          }
-        }
-      }
-    },
     "formula.include" : {
       "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -8332,6 +8376,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此配方过大，无法生成链接或配方码。请改为共享配方文件。"
+          }
+        }
+      }
+    },
+    "formula.lut_missing" : {
+      "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs LUT: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少 LUT：%@"
+          }
+        }
+      }
+    },
+    "formula.lut_missing_unnamed" : {
+      "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs a LUT that is not installed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少未安装的 LUT"
           }
         }
       }
@@ -8480,42 +8560,6 @@
         }
       }
     },
-    "formula.lut_missing" : {
-      "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Needs LUT: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缺少 LUT：%@"
-          }
-        }
-      }
-    },
-    "formula.lut_missing_unnamed" : {
-      "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Needs a LUT that is not installed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缺少未安装的 LUT"
-          }
-        }
-      }
-    },
     "formula.manager" : {
       "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -8658,22 +8702,6 @@
         }
       }
     },
-    "formula.save.framing_note" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scene exposure, white balance, and rotation stay with each photo."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每张照片保留各自的曝光、白平衡与旋转校正。"
-          }
-        }
-      }
-    },
     "formula.save_as" : {
       "comment" : "Formulae: saved looks. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -8688,6 +8716,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "存储为配方…"
+          }
+        }
+      }
+    },
+    "formula.save.framing_note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scene exposure, white balance, and rotation stay with each photo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每张照片保留各自的曝光、白平衡与旋转校正。"
           }
         }
       }
@@ -10158,6 +10202,9 @@
         }
       }
     },
+    "Not starred" : {
+
+    },
     "option.metering.as_shot" : {
       "comment" : "Exposure metering choice. New copy; human editorial review pending.",
       "extractionState" : "manual",
@@ -10302,24 +10349,6 @@
         }
       }
     },
-    "parameter.camera.auto_exposure.title" : {
-      "comment" : "Physical-model control label: camera.auto_exposure. Photographic exposure; film and print exposure are different stages.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auto film exposure"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "胶片自动曝光"
-          }
-        }
-      }
-    },
     "parameter.camera.auto_exposure_method.title" : {
       "comment" : "Physical-model control label: camera.auto_exposure_method. Photographic exposure; film and print exposure are different stages.",
       "extractionState" : "manual",
@@ -10334,6 +10363,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动测光方式"
+          }
+        }
+      }
+    },
+    "parameter.camera.auto_exposure.title" : {
+      "comment" : "Physical-model control label: camera.auto_exposure. Photographic exposure; film and print exposure are different stages.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto film exposure"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "胶片自动曝光"
           }
         }
       }
@@ -11058,24 +11105,6 @@
         }
       }
     },
-    "parameter.enlarger.print_exposure.title" : {
-      "comment" : "Physical-model control label: enlarger.print_exposure. Photographic exposure; film and print exposure are different stages.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Print exposure"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "印相曝光"
-          }
-        }
-      }
-    },
     "parameter.enlarger.print_exposure_compensation.title" : {
       "comment" : "Physical-model control label: enlarger.print_exposure_compensation. Photographic exposure; film and print exposure are different stages.",
       "extractionState" : "manual",
@@ -11090,6 +11119,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匹配印相亮度"
+          }
+        }
+      }
+    },
+    "parameter.enlarger.print_exposure.title" : {
+      "comment" : "Physical-model control label: enlarger.print_exposure. Photographic exposure; film and print exposure are different stages.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Print exposure"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印相曝光"
           }
         }
       }
@@ -11526,24 +11573,6 @@
         }
       }
     },
-    "parameter.film_render.grain.blur.title" : {
-      "comment" : "Physical-model control label: film_render.grain.blur. Grain blur uses working-image pixels.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grain blur"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "颗粒模糊"
-          }
-        }
-      }
-    },
     "parameter.film_render.grain.blur_dye_clouds_um.title" : {
       "comment" : "Physical-model control label: film_render.grain.blur_dye_clouds_um. Dye-cloud blur is in micrometres (µm), not working-image pixels.",
       "extractionState" : "manual",
@@ -11558,6 +11587,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "染料云模糊"
+          }
+        }
+      }
+    },
+    "parameter.film_render.grain.blur.title" : {
+      "comment" : "Physical-model control label: film_render.grain.blur. Grain blur uses working-image pixels.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grain blur"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颗粒模糊"
           }
         }
       }
@@ -11688,60 +11735,6 @@
         }
       }
     },
-    "parameter.film_render.grain.particle_scale[0].title" : {
-      "comment" : "Physical-model control label: film_render.grain.particle_scale[0].",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Particle area scale · RGB · Red"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "颗粒面积倍率 · RGB · 红"
-          }
-        }
-      }
-    },
-    "parameter.film_render.grain.particle_scale[1].title" : {
-      "comment" : "Physical-model control label: film_render.grain.particle_scale[1].",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Particle area scale · RGB · Green"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "颗粒面积倍率 · RGB · 绿"
-          }
-        }
-      }
-    },
-    "parameter.film_render.grain.particle_scale[2].title" : {
-      "comment" : "Physical-model control label: film_render.grain.particle_scale[2].",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Particle area scale · RGB · Blue"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "颗粒面积倍率 · RGB · 蓝"
-          }
-        }
-      }
-    },
     "parameter.film_render.grain.particle_scale_layers[0].title" : {
       "comment" : "Physical-model control label: film_render.grain.particle_scale_layers[0].",
       "extractionState" : "manual",
@@ -11792,6 +11785,60 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "颗粒面积倍率 · 第 3 层"
+          }
+        }
+      }
+    },
+    "parameter.film_render.grain.particle_scale[0].title" : {
+      "comment" : "Physical-model control label: film_render.grain.particle_scale[0].",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Particle area scale · RGB · Red"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颗粒面积倍率 · RGB · 红"
+          }
+        }
+      }
+    },
+    "parameter.film_render.grain.particle_scale[1].title" : {
+      "comment" : "Physical-model control label: film_render.grain.particle_scale[1].",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Particle area scale · RGB · Green"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颗粒面积倍率 · RGB · 绿"
+          }
+        }
+      }
+    },
+    "parameter.film_render.grain.particle_scale[2].title" : {
+      "comment" : "Physical-model control label: film_render.grain.particle_scale[2].",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Particle area scale · RGB · Blue"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颗粒面积倍率 · RGB · 蓝"
           }
         }
       }
@@ -12372,24 +12419,6 @@
         }
       }
     },
-    "parameter.print_render.density_curves_morph.gamma_factor.title" : {
-      "comment" : "Physical-model control label: print_render.density_curves_morph.gamma_factor. Photographic optical density; not pixel brightness.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gamma factor"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gamma值系数"
-          }
-        }
-      }
-    },
     "parameter.print_render.density_curves_morph.gamma_factor_blue.title" : {
       "comment" : "Physical-model control label: print_render.density_curves_morph.gamma_factor_blue. Photographic optical density; not pixel brightness.",
       "extractionState" : "manual",
@@ -12476,6 +12505,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gamma值系数 · 中低感层"
+          }
+        }
+      }
+    },
+    "parameter.print_render.density_curves_morph.gamma_factor.title" : {
+      "comment" : "Physical-model control label: print_render.density_curves_morph.gamma_factor. Photographic optical density; not pixel brightness.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gamma factor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gamma值系数"
           }
         }
       }
@@ -12818,272 +12865,6 @@
         }
       }
     },
-    "photo.delete_app_copy" : {
-      "comment" : "Photo interface text. Delete only the imported app copy; the Photos original remains.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delete App Copy"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除 App 内副本"
-          }
-        }
-      }
-    },
-    "photo.delete_app_only_message" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moves the photo to Recently Deleted for 30 days."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将照片移至「最近删除」保留 30 天。"
-          }
-        }
-      }
-    },
-    "photo.delete_confirm" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delete Photo?"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要删除照片吗？"
-          }
-        }
-      }
-    },
-    "photo.delete_message" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moves the app copy to Recently Deleted for 30 days. Apple Photos original stays."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将应用副本移至「最近删除」保留 30 天，Apple 照片原图不受影响。"
-          }
-        }
-      }
-    },
-    "photo.delete_photo" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delete Photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除照片"
-          }
-        }
-      }
-    },
-    "photo.edited" : {
-      "comment" : "Library interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edited"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已编辑"
-          }
-        }
-      }
-    },
-    "photo.edited_photo" : {
-      "comment" : "Photo canvas interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edited photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "编辑后的照片"
-          }
-        }
-      }
-    },
-    "photo.fit" : {
-      "comment" : "Photo canvas interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fit photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缩放至适合大小"
-          }
-        }
-      }
-    },
-    "photo.load_failed" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t show photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法显示照片"
-          }
-        }
-      }
-    },
-    "photo.loading" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading photo…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在载入照片…"
-          }
-        }
-      }
-    },
-    "photo.original" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Original"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "原图"
-          }
-        }
-      }
-    },
-    "photo.photo" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "照片"
-          }
-        }
-      }
-    },
-    "photo.revert_confirm" : {
-      "comment" : "Photo interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Revert to original?"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要还原为原图吗？"
-          }
-        }
-      }
-    },
-    "photo.zoom_in" : {
-      "comment" : "Photo canvas interface text.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zoom in"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "放大"
-          }
-        }
-      }
-    },
-    "photo.zoom_percent" : {
-      "comment" : "VoiceOver zoom percentage. Preserve the %.0f numeric format; this is a complete message.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%.0f percent zoom"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "缩放 %.0f%%"
-          }
-        }
-      }
-    },
     "photo_info.accessibility_summary" : {
       "comment" : "Photo info interface text.",
       "extractionState" : "manual",
@@ -13350,6 +13131,272 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知色彩配置文件"
+          }
+        }
+      }
+    },
+    "photo.delete_app_copy" : {
+      "comment" : "Photo interface text. Delete only the imported app copy; the Photos original remains.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete App Copy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除 App 内副本"
+          }
+        }
+      }
+    },
+    "photo.delete_app_only_message" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moves the photo to Recently Deleted for 30 days."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将照片移至「最近删除」保留 30 天。"
+          }
+        }
+      }
+    },
+    "photo.delete_confirm" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Photo?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要删除照片吗？"
+          }
+        }
+      }
+    },
+    "photo.delete_message" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moves the app copy to Recently Deleted for 30 days. Apple Photos original stays."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将应用副本移至「最近删除」保留 30 天，Apple 照片原图不受影响。"
+          }
+        }
+      }
+    },
+    "photo.delete_photo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Photo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除照片"
+          }
+        }
+      }
+    },
+    "photo.edited" : {
+      "comment" : "Library interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edited"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已编辑"
+          }
+        }
+      }
+    },
+    "photo.edited_photo" : {
+      "comment" : "Photo canvas interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edited photo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑后的照片"
+          }
+        }
+      }
+    },
+    "photo.fit" : {
+      "comment" : "Photo canvas interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fit photo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放至适合大小"
+          }
+        }
+      }
+    },
+    "photo.load_failed" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t show photo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法显示照片"
+          }
+        }
+      }
+    },
+    "photo.loading" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading photo…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在载入照片…"
+          }
+        }
+      }
+    },
+    "photo.original" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原图"
+          }
+        }
+      }
+    },
+    "photo.photo" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片"
+          }
+        }
+      }
+    },
+    "photo.revert_confirm" : {
+      "comment" : "Photo interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revert to original?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要还原为原图吗？"
+          }
+        }
+      }
+    },
+    "photo.zoom_in" : {
+      "comment" : "Photo canvas interface text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom in"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大"
+          }
+        }
+      }
+    },
+    "photo.zoom_percent" : {
+      "comment" : "VoiceOver zoom percentage. Preserve the %.0f numeric format; this is a complete message.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%.0f percent zoom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放 %.0f%%"
           }
         }
       }
@@ -13908,6 +13955,22 @@
           }
         }
       }
+    },
+    "SpektraCam" : {
+      "comment" : "Fixed brand, acronym or mathematical notation. Do not translate.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraCam"
+          }
+        }
+      },
+      "shouldTranslate" : false
+    },
+    "Starred" : {
+
     }
   },
   "version" : "1.0"

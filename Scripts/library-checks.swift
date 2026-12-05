@@ -1029,6 +1029,71 @@ import UniformTypeIdentifiers
         appliedRecipe.source.tint = -8
         precondition(appliedRecipe.appliedFormulaLabel == "Portra_400 •",
                      "Modified recipe did not append dirty indicator: \(appliedRecipe.appliedFormulaLabel ?? "nil")")
-        print("PASS: Formula conflict disambiguation (_1/_2), in-place update, centered Frame application, and AppliedFormula badge tracking")
+
+        // Verify UndoHistorySettings device RAM tiers & persistent LZFSE PhotoHistoryStore lifecycle.
+        precondition(UndoHistorySettings.automaticMaxSteps(physicalMemory: 4_000_000_000) == 50)
+        precondition(UndoHistorySettings.automaticMaxSteps(physicalMemory: 6_000_000_000) == 100)
+        precondition(UndoHistorySettings.automaticMaxSteps(physicalMemory: 8_000_000_000) == 150)
+        precondition(UndoHistorySettings.automaticMaxSteps(physicalMemory: 12_000_000_000) == 200)
+        precondition(UndoHistorySettings.automaticFrameCacheLimit(physicalMemory: 4_000_000_000) == 0)
+        precondition(UndoHistorySettings.automaticFrameCacheLimit(physicalMemory: 6_000_000_000) == 2)
+        precondition(UndoHistorySettings.automaticFrameCacheLimit(physicalMemory: 8_000_000_000) == 5)
+        precondition(UndoHistorySettings.automaticFrameCacheLimit(physicalMemory: 12_000_000_000) == 8)
+
+        var histRecipe = EditRecipe()
+        histRecipe.look.enabled = true
+        histRecipe.filmID = "kodak_gold_200"
+        histRecipe.tone.exposureEV = 0.8
+        histRecipe.geometry.rotateLeft()
+        var paper = PrintLayout()
+        paper.paper = .fiveBySeven
+        histRecipe.printLayout = paper
+        try await lib!.finishEditing(
+            ezCandidate.id, recipe: histRecipe,
+            historySnapshot: PhotoHistorySnapshot(
+                renderKey: PhotoLibrary.renderKey(for: histRecipe), undo: [nil], redo: []))
+        try await lib!.resetPhotoDarkroom(ezCandidate.id)
+        let afterDarkroomReset = try lib!.recipe(ezCandidate.id)!
+        precondition(!afterDarkroomReset.hasAnyDarkroomEdits && afterDarkroomReset.hasActiveEditorEdits
+                     && afterDarkroomReset.geometry == histRecipe.geometry,
+                     "resetPhotoDarkroom did not isolate Darkroom")
+        try await lib!.resetPhotoCrop(ezCandidate.id)
+        let afterCropReset = try lib!.recipe(ezCandidate.id)!
+        precondition(afterCropReset.geometry.isIdentity && afterCropReset.hasActiveEditorEdits,
+                     "resetPhotoCrop did not isolate Crop")
+        try await lib!.revertPhotoToOriginal(ezCandidate.id)
+        let afterRevert = try lib!.recipe(ezCandidate.id)
+        precondition(afterRevert == nil,
+                     "revertPhotoToOriginal did not clear recipe")
+        // Persist across app relaunch via LZFSE sidecar.
+        lib = nil
+        lib = try PhotoLibrary(root: libRoot, cache: libCache, modelDirectory: dataDirectory, now: { clock })
+        let loadedHistory = await lib!.loadHistory(for: ezCandidate.id)
+        precondition(loadedHistory.canUndo && !loadedHistory.canRedo,
+                     "Persisted LZFSE sidecar history did not reload across relaunch")
+        try await lib!.undoPhoto(ezCandidate.id)
+        let afterUndo1 = try lib!.recipe(ezCandidate.id)
+        precondition(afterUndo1?.hasActiveEditorEdits == true,
+                     "Undo after relaunch failed to restore pre-revert recipe")
+        try await lib!.undoPhoto(ezCandidate.id)
+        let afterUndo2 = try lib!.recipe(ezCandidate.id)
+        precondition(afterUndo2?.geometry == histRecipe.geometry,
+                     "Second Undo after relaunch failed to restore crop")
+        try await lib!.undoPhoto(ezCandidate.id)
+        let afterUndo3 = try lib!.recipe(ezCandidate.id)
+        precondition(afterUndo3?.printLayout == paper,
+                     "Third Undo after relaunch failed to restore Darkroom")
+        try await lib!.redoPhoto(ezCandidate.id)
+        let afterRedo1 = try lib!.recipe(ezCandidate.id)
+        precondition(afterRedo1?.printLayout == nil,
+                     "Redo after relaunch failed to reapply Reset Darkroom")
+        let sidecarURL = lib!.history.directory.appendingPathComponent(ezCandidate.id.uuidString + ".lzfse")
+        precondition(FileManager.default.fileExists(atPath: sidecarURL.path),
+                     "Expected LZFSE history sidecar on disk")
+        try await lib!.purge([ezCandidate.id])
+        precondition(!FileManager.default.fileExists(atPath: sidecarURL.path),
+                     "Purging photo did not delete its history sidecar")
+
+        print("PASS: Formula conflict disambiguation (_1/_2), in-place update, centered Frame application, AppliedFormula badge tracking, and persistent LZFSE photo history")
     }
 }

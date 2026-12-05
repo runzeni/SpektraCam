@@ -241,6 +241,55 @@ import JavaScriptCore
         precondition(clip.recipe.crop == source.crop.portableFrame && clip.recipe.geometry.isIdentity, "A clip kept non-portable framing")
         precondition(clip.parts == Part.allCases)
         precondition(clip.removingLUTs(source.look.identifiers).recipe.look.first.id == nil)
+
+        // Orthogonal scoped resets: Crop, Editor Edits, and Darkroom Edits never interfere with each other.
+        let imageSize = CGSize(width: 3000, height: 2000)
+        var unedited = EditRecipe()
+        unedited.look.enabled = false
+        unedited.removeDefaultOverrides()
+        var composite = source
+        composite.geometry.straightenDegrees = 3.5
+        var db = DateBackConfig()
+        db.enabled = true
+        composite.dateBack = db
+        precondition(composite.canResetCrop(imageSize: imageSize))
+        precondition(composite.hasActiveEditorEdits)
+        precondition(composite.hasAnyDarkroomEdits)
+
+        let cropReset = composite.resettingCrop(imageSize: imageSize)
+        precondition(!cropReset.canResetCrop(imageSize: imageSize), "Reset Crop left crop/geometry dirty")
+        precondition(cropReset.geometry.isIdentity)
+        precondition(cropReset.hasActiveEditorEdits && cropReset.filmID == composite.filmID,
+                     "Reset Crop altered Editor edits")
+        precondition(cropReset.hasAnyDarkroomEdits && cropReset.printLayout == composite.printLayout
+                     && cropReset.filmEdgeLayout == composite.filmEdgeLayout,
+                     "Reset Crop altered Darkroom edits")
+
+        let editorReset = composite.resettingEditorEdits(unedited: unedited, isRAW: true)
+        precondition(!editorReset.hasActiveEditorEdits, "Reset Editor Edits left Editor edits active")
+        precondition(editorReset.crop == composite.crop && editorReset.geometry == composite.geometry,
+                     "Reset Editor Edits altered Crop/Geometry")
+        precondition(editorReset.hasAnyDarkroomEdits && editorReset.printLayout == composite.printLayout
+                     && editorReset.filmEdgeLayout == composite.filmEdgeLayout
+                     && editorReset.dateBack == composite.dateBack,
+                     "Reset Editor Edits altered Darkroom edits")
+
+        let darkroomReset = composite.resettingDarkroomEdits(isRAW: true, imageSize: imageSize)
+        precondition(!darkroomReset.hasAnyDarkroomEdits && darkroomReset.printLayout == nil
+                     && darkroomReset.filmEdgeLayout == nil && darkroomReset.dateBack == nil,
+                     "Reset Darkroom Edits left Darkroom edits active")
+        precondition(darkroomReset.crop == composite.crop && darkroomReset.geometry == composite.geometry,
+                     "Reset Darkroom Edits altered Crop/Geometry")
+        precondition(darkroomReset.hasActiveEditorEdits && darkroomReset.filmID == composite.filmID
+                     && darkroomReset.tone == composite.tone,
+                     "Reset Darkroom Edits altered Editor edits")
+
+        let allThreeReset = composite
+            .resettingCrop(imageSize: imageSize)
+            .resettingEditorEdits(unedited: unedited, isRAW: true)
+            .resettingDarkroomEdits(isRAW: true, imageSize: imageSize)
+        precondition(!allThreeReset.hasAnyMeaningfulEdits(imageSize: imageSize),
+                     "All three orthogonal resets should return to unedited state")
     }
 
     /// A formula file keeps only its parts, reads back the same, and survives a newer writer.

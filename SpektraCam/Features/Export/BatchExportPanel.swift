@@ -15,6 +15,7 @@ struct BatchExportPanel: View {
     }
     @AppStorage(PhotoExporter.formatStorageKey) private var format = PhotoExporter.Format.jpeg
     @AppStorage(PhotoExporter.qualityStorageKey) private var quality = PhotoExporter.QualityPreset.high.rawValue
+    @AppStorage(PhotoExporter.hideLocationStorageKey) private var hideLocation = false
     @State private var sharing = false
 
     init(items: [BatchExportItem], library: PhotoLibrary) {
@@ -30,7 +31,8 @@ struct BatchExportPanel: View {
                     ExportSizePicker(size: Binding(get: { size }, set: { storedSize = $0.rawValue }))
                 }.disabled(model.running || model.remainingCount == 0)
                 Section(String(localized: "export.format", defaultValue: "Format")) {
-                    ExportFormatControls(format: $format, quality: $quality)
+                    ExportFormatControls(
+                        format: $format, quality: $quality, hideLocation: $hideLocation)
                 }.disabled(model.running || model.remainingCount == 0)
                 Section {
                     if model.running {
@@ -47,14 +49,18 @@ struct BatchExportPanel: View {
                             String(
                                 localized: "export.save_to_photos", defaultValue: "Save to Photos")
                         ) {
-                            model.start(size: size, format: format, quality: quality, save: true)
+                            model.start(
+                                size: size, format: format, quality: quality, save: true,
+                                hideLocation: hideLocation)
                         }.disabled(model.remainingCount == 0).accessibilityIdentifier("batch.save")
                         Button(
                             String(
                                 localized: "batch.prepare_share",
                                 defaultValue: "Prepare for Sharing")
                         ) {
-                            model.start(size: size, format: format, quality: quality, save: false)
+                            model.start(
+                                size: size, format: format, quality: quality, save: false,
+                                hideLocation: hideLocation)
                         }.disabled(model.remainingCount == 0).accessibilityIdentifier(
                             "batch.prepareShare")
                     }
@@ -76,7 +82,8 @@ struct BatchExportPanel: View {
                                     defaultValue: "Retry Failed Photos")
                             ) {
                                 model.start(
-                                    size: size, format: format, quality: quality, save: false)
+                                    size: size, format: format, quality: quality, save: false,
+                                    hideLocation: hideLocation)
                             }.disabled(model.running)
                         }
                     }
@@ -134,6 +141,9 @@ struct BatchExportPanel: View {
                 ExportActivitySheet(urls: model.readyURLs) { if $0 { model.shared() } }
             }
             .task(id: size) { await model.assess(size: size) }
+            .onChange(of: hideLocation) { _, _ in
+                if !model.running && !model.readyURLs.isEmpty { model.cleanFiles() }
+            }
             .onChange(of: scenePhase) { _, phase in if phase == .background { model.cancel() } }
             .onReceive(
                 NotificationCenter.default.publisher(

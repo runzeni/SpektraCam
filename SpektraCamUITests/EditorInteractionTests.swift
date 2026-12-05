@@ -126,16 +126,33 @@ final class EditorInteractionTests: XCTestCase {
         film.tap()
         XCTAssertTrue(film.isSelected)
         app.buttons["editor.history"].tap()
+        XCTAssertTrue(app.buttons["Reset Crop"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reset Editor Edits"].exists)
+        XCTAssertTrue(app.buttons["Reset Darkroom Edits"].exists)
+        XCTAssertTrue(app.buttons["Revert to Original"].exists)
         app.buttons["Undo"].tap()
         XCTAssertFalse(film.isSelected)
+        let redo = app.buttons["Redo"]
+        XCTAssertTrue(redo.exists, "Undo should keep the History menu open")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redo)
+        expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: app.buttons["Undo"])
+        waitForExpectations(timeout: 5)
+        dismissHistoryMenu(in: app)
         app.buttons["editor.back"].tap()
         XCTAssertTrue(app.buttons["photo.develop"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["photo.revert"].isEnabled, "Opening an editor must not save a default look")
+        XCTAssertTrue(app.buttons["photo.info"].label.contains("Original"), "Opening an editor must not save a default look")
         let export = app.buttons["photo.export"]
         let star = app.buttons["photo.star"]
         let develop = app.buttons["photo.develop"]
         let revert = app.buttons["photo.revert"]
         let delete = app.buttons["photo.delete"]
+        XCTAssertTrue(revert.isEnabled, "History menu stays enabled when Redo is available")
+        revert.tap()
+        let photoRevertAction = app.buttons["Revert to Original"]
+        XCTAssertTrue(photoRevertAction.waitForExistence(timeout: 5))
+        XCTAssertFalse(photoRevertAction.isEnabled, "Opening an editor must not save a default look")
+        XCTAssertTrue(app.buttons["Redo"].isEnabled, "Undone editor change should remain redoable on the Photo page")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         for btn in [export, star, revert, delete] {
             XCTAssertTrue(btn.exists, "Missing viewer bottomBar action: \(btn.identifier)")
             XCTAssertTrue(btn.isHittable, "Collapsed viewer bottomBar action: \(btn.identifier)")
@@ -510,6 +527,13 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Free and open source."].exists)
         // Authors moved immediately above Legal; App Review requires Legal privacy/support/licenses.
         let licenses = app.descendants(matching: .any)["about.licenses"]
+        let hideLocation = app.switches["about.exportHideLocation"]
+        let maxUndo = app.buttons["about.maxUndoSteps"]
+        for _ in 0..<4 where !hideLocation.exists { app.swipeUp() }
+        XCTAssertTrue(hideLocation.waitForExistence(timeout: 5))
+        XCTAssertEqual(hideLocation.value as? String, "0", "Hide location should default to Off")
+        for _ in 0..<3 where !maxUndo.exists { app.swipeUp() }
+        XCTAssertTrue(maxUndo.waitForExistence(timeout: 5))
         for _ in 0..<6 where !licenses.isHittable { app.swipeUp() }
         let runze = app.descendants(matching: .any)["Runze · Website"]
         let spektrafilm = app.descendants(matching: .any)["Andrea Volpato · Spektrafilm"]
@@ -563,21 +587,37 @@ final class EditorInteractionTests: XCTestCase {
             app.buttons["photo.export"].frame.height, app.buttons["photo.delete"].frame.height,
             accuracy: 2)
         XCTAssertLessThanOrEqual(revert.frame.maxX, app.buttons["photo.delete"].frame.minX + 1)
+        app.buttons["photo.export"].tap()
+        let hideLocation = app.switches["export.hideLocation"]
+        XCTAssertTrue(hideLocation.waitForExistence(timeout: 15))
+        XCTAssertEqual(hideLocation.value as? String, "0", "Export Hide location must default to Off")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(revert.waitForExistence(timeout: 10))
         revert.tap()
-        let confirm = app.buttons["Revert to Original"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        if app.buttons["Cancel"].exists {
-            app.buttons["Cancel"].tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-        }
+        let revertAction = app.buttons["Revert to Original"]
+        XCTAssertTrue(revertAction.waitForExistence(timeout: 5))
+        revertAction.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Revert to Original should apply in 1 tap without confirmation")
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: revertAction)
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: compare)
+        waitForExpectations(timeout: 10)
+        // History menu stays enabled because Undo restores the reverted edit.
         XCTAssertTrue(revert.isEnabled)
         revert.tap()
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.tap()
-        expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: revert)
+        let undoAction = app.buttons["Undo"]
+        XCTAssertTrue(undoAction.waitForExistence(timeout: 5))
+        XCTAssertTrue(undoAction.isEnabled)
+        undoAction.tap()
+        XCTAssertTrue(compare.waitForExistence(timeout: 10))
+        let redoAction = app.buttons["Redo"]
+        XCTAssertTrue(redoAction.exists, "Undo on Photo page should keep the History menu open")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redoAction)
+        waitForExpectations(timeout: 5)
+        redoAction.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: compare)
         waitForExpectations(timeout: 10)
-        XCTAssertFalse(compare.exists)
+        XCTAssertTrue(undoAction.exists, "Redo on Photo page should keep the History menu open")
+        dismissHistoryMenu(in: app, offset: CGVector(dx: 0.5, dy: 0.3))
     }
     @MainActor func testStraightenedCropCanReframe() throws {
         let app = openPhoto()
@@ -1273,6 +1313,7 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertEqual(
             app.buttons["tone.exposure.value"].value as? String, "0.00 EV",
             "A drag must undo in one step")
+        dismissHistoryMenu(in: app)
         app.buttons["editor.expand"].tap()
         let contrast = app.sliders["tone.contrast"]
         XCTAssertTrue(contrast.waitForExistence(timeout: 5))
@@ -1335,10 +1376,10 @@ final class EditorInteractionTests: XCTestCase {
         let entered = app.buttons["tone.exposure.value"]
         XCTAssertNotEqual(entered.value as? String, "0.00 EV")
         app.buttons["editor.history"].tap()
-        app.buttons["Reset All Edits"].tap()
-        let reset = app.alerts["Reset all edits?"]
-        XCTAssertTrue(reset.waitForExistence(timeout: 5))
-        reset.buttons["Reset All Edits"].tap()
+        let revert = app.buttons["Revert to Original"]
+        XCTAssertTrue(revert.waitForExistence(timeout: 5))
+        revert.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Revert to Original should apply in 1 tap")
         expectation(for: NSPredicate(format: "value == %@", "0.00 EV"), evaluatedWith: entered)
         waitForExpectations(timeout: 10)
         app.buttons["editor.tool.develop"].tap()
@@ -1483,9 +1524,13 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.history"].tap()
         app.buttons["Undo"].tap()
         XCTAssertEqual(app.buttons["darkroom.border.value"].value as? String, paperBorder)
-        app.buttons["editor.history"].tap()
-        app.buttons["Redo"].tap()
+        let darkroomRedo = app.buttons["Redo"]
+        XCTAssertTrue(darkroomRedo.exists, "Undo in Darkroom should keep the History menu open")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: darkroomRedo)
+        waitForExpectations(timeout: 5)
+        darkroomRedo.tap()
         XCTAssertEqual(app.buttons["darkroom.border.value"].value as? String, chosenScale)
+        dismissHistoryMenu(in: app)
         let preview = XCTAttachment(screenshot: app.screenshot())
         preview.name = "Darkroom fixed paper with easel border"
         preview.lifetime = .keepAlways
@@ -1510,6 +1555,7 @@ final class EditorInteractionTests: XCTestCase {
         app.buttons["editor.history"].tap()
         app.buttons["Undo"].tap()
         XCTAssertEqual(app.buttons["darkroom.border.value"].value as? String, chosenScale)
+        dismissHistoryMenu(in: app)
         XCTAssertTrue(app.buttons["darkroom.rotatePaper"].waitForExistence(timeout: 5))
         app.buttons["darkroom.rotatePaper"].tap()
         let expanded = XCTAttachment(screenshot: app.screenshot())
@@ -1852,7 +1898,7 @@ final class EditorInteractionTests: XCTestCase {
         let resetDarkroom = app.buttons["darkroom.reset"]
         XCTAssertTrue(resetDarkroom.waitForExistence(timeout: 5))
         XCTAssertFalse(resetDarkroom.isEnabled, "Reset Darkroom Edits must be disabled when Darkroom is neutral")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
 
         if app.buttons["darkroom.expand"].exists && app.buttons["darkroom.expand"].value as? String == "Collapsed" {
             app.buttons["darkroom.expand"].tap()
@@ -1914,18 +1960,22 @@ final class EditorInteractionTests: XCTestCase {
         resetDarkroom.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists, "Reset Darkroom Edits should not prompt for confirmation")
         expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: app.buttons["darkroom.cleanPrint"])
+        expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: resetDarkroom)
         waitForExpectations(timeout: 5)
+        XCTAssertTrue(resetDarkroom.exists, "Reset Darkroom Edits should keep the History menu open")
 
-        app.buttons["editor.history"].tap()
         app.buttons["Undo"].tap()
         expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: app.buttons["darkroom.filmEdge"])
         waitForExpectations(timeout: 5)
 
-        app.buttons["editor.history"].tap()
-        app.buttons["Redo"].tap()
+        let redoDarkroom = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redoDarkroom)
+        waitForExpectations(timeout: 5)
+        redoDarkroom.tap()
         expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: app.buttons["darkroom.cleanPrint"])
         waitForExpectations(timeout: 5)
 
+        dismissHistoryMenu(in: app)
         app.buttons["editor.tool.adjust"].tap()
         XCTAssertTrue(app.buttons["tone.exposure.value"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["tone.exposure.value"].value as? String, savedExposure,
@@ -2551,6 +2601,18 @@ final class EditorInteractionTests: XCTestCase {
             didCleanUpDeviceStore = true
             app.terminate()
         #endif
+    }
+
+    @MainActor private func dismissHistoryMenu(
+        in app: XCUIApplication,
+        offset: CGVector = CGVector(dx: 0.9, dy: 0.5)
+    ) {
+        app.coordinate(withNormalizedOffset: offset).tap()
+        let undo = app.buttons["Undo"]
+        if undo.exists {
+            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undo)
+            waitForExpectations(timeout: 5)
+        }
     }
 
 }

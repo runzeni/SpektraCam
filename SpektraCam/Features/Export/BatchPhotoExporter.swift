@@ -59,13 +59,14 @@ actor BatchPhotoExporter {
     }
     func export(
         _ item: BatchExportItem, size: PhotoExporter.Size,
-        format: PhotoExporter.Format, quality: Double
+        format: PhotoExporter.Format, quality: Double, includeGPS: Bool? = nil
     ) async throws -> URL {
         try Task.checkCancellation()
         guard let recipe = item.recipe else {
             let original = OriginalPhotoExporter(source: item.source, sourceFilename: item.name)
             // This exporter owns the result until the caller takes ownership of its file.
-            let result = try await original.export(size: size, format: format, quality: quality)
+            let result = try await original.export(
+                size: size, format: format, quality: quality, includeGPS: includeGPS)
             return result.0
         }
         guard recipe.upstreamRevision == EditRecipe().upstreamRevision else {
@@ -87,7 +88,8 @@ actor BatchPhotoExporter {
         }
         do {
             let result = try await renderer.export(
-                recipe, size: size, format: format, quality: quality, admittedPlan: cachedPlan)
+                recipe, size: size, format: format, quality: quality, admittedPlan: cachedPlan,
+                includeGPS: includeGPS)
             await renderer.discardExport()
             return result.0
         } catch {

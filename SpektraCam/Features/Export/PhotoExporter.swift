@@ -72,6 +72,7 @@ nonisolated enum PhotoExporter {
     static let sizeStorageKey = "export.size"
     static let qualityStorageKey = "export.quality"
     static let namingStorageKey = "export.naming"
+    static let hideLocationStorageKey = "export.hideLocation"
 
     /// Unified global size tiers used across Single Export, Batch Export, Settings, and EZ Auto-Save.
     enum SizeTier: String, CaseIterable, Identifiable, Sendable {
@@ -162,6 +163,9 @@ nonisolated enum PhotoExporter {
     static func defaultNamingMode() -> ExportNamingMode {
         UserDefaults.standard.string(forKey: namingStorageKey).flatMap(ExportNamingMode.init(rawValue:))
             ?? .spektraCam
+    }
+    static func defaultHideLocation() -> Bool {
+        UserDefaults.standard.bool(forKey: hideLocationStorageKey)
     }
     static func spektraCamFilename(
         captureDate: Date? = nil, sourceData: Data? = nil, typeHint: String? = nil
@@ -329,7 +333,8 @@ nonisolated enum PhotoExporter {
         _ image: CGImage, format: Format, quality: Double = QualityPreset.high.rawValue,
         directory: URL = FileManager.default.temporaryDirectory,
         sourceData: Data? = nil, sourceType: String? = nil, sourceFilename: String? = nil,
-        namingMode: ExportNamingMode? = nil, captureDate: Date? = nil
+        namingMode: ExportNamingMode? = nil, captureDate: Date? = nil,
+        includeGPS: Bool? = nil
     ) throws -> URL {
         let outputImage: CGImage
         if image.bitsPerComponent == 8 && image.colorSpace?.name == CGColorSpace.sRGB {
@@ -366,8 +371,12 @@ nonisolated enum PhotoExporter {
         var options: [CFString: Any] =
             format == .jpeg
             ? [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0.5), 0.95)] : [:]
+        let shouldIncludeGPS = includeGPS ?? !defaultHideLocation()
         if let sourceData {
-            options.merge(PhotoSource.exportProperties(sourceData, typeHint: sourceType)) {
+            options.merge(
+                PhotoSource.exportProperties(
+                    sourceData, typeHint: sourceType, includeGPS: shouldIncludeGPS)
+            ) {
                 _, new in new
             }
         }
@@ -380,6 +389,76 @@ nonisolated enum PhotoExporter {
             throw Failure.encode
         }
         return url
+    }
+
+    /// Update only the GPS dictionary of an already-encoded export file without re-running the
+    /// render pipeline or re-compressing pixels. Removes the old temp file once the new one lands.
+    static func rewritingGPS(
+        at url: URL, format: Format, quality: Double = QualityPreset.high.rawValue,
+        sourceData: Data? = nil, sourceType: String? = nil, includeGPS: Bool
+    ) throws -> URL {
+        guard let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            throw Failure.encode
+        }
+        let folder = url.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent(url.lastPathComponent)
+        var copied = false
+        if let destination = CGImageDestinationCreateWithURL(
+            target as CFURL, format.type.identifier as CFString, 1, nil)
+        {
+            var metadata: [CFString: Any] = [
+                kCGImageDestinationMergeMetadata: true,
+            ]
+            if includeGPS {
+                if let sourceData,
+                    let gps = PhotoSource.exportProperties(
+                        sourceData, typeHint: sourceType, includeGPS: true)[
+                        kCGImagePropertyGPSDictionary]
+                {
+                    metadata[kCGImagePropertyGPSDictionary] = gps
+                }
+            } else {
+                metadata[kCGImagePropertyGPSDictionary] = kCFNull
+            }
+            var copyError: Unmanaged<CFError>?
+            copied = CGImageDestinationCopyImageSource(
+                destination, imageSource, metadata as CFDictionary, &copyError)
+            copyError?.release()
+        }
+        if copied {
+            try? FileManager.default.removeItem(at: url)
+            return target
+        }
+        try? FileManager.default.removeItem(at: target)
+        // Fallback when the container (e.g. certain PNG streams) does not accept in-place metadata copy.
+        guard let decoded = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
+            let destination = CGImageDestinationCreateWithURL(
+                target as CFURL, format.type.identifier as CFString, 1, nil)
+        else {
+            try? FileManager.default.removeItem(at: folder)
+            throw Failure.encode
+        }
+        var options: [CFString: Any] =
+            format == .jpeg
+            ? [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0.5), 0.95)] : [:]
+        if let sourceData {
+            options.merge(
+                PhotoSource.exportProperties(
+                    sourceData, typeHint: sourceType, includeGPS: includeGPS)
+            ) { _, new in new }
+        }
+        options[kCGImagePropertyOrientation] = 1
+        options[kCGImagePropertyPixelWidth] = decoded.width
+        options[kCGImagePropertyPixelHeight] = decoded.height
+        CGImageDestinationAddImage(destination, decoded, options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: folder)
+            throw Failure.encode
+        }
+        try? FileManager.default.removeItem(at: url)
+        return target
     }
 }
 
@@ -398,7 +477,10 @@ actor OriginalPhotoExporter {
         try PhotoExporter.sourceDimensions(
             Data(contentsOf: source), sourceType: PhotoSource.typeHint(for: source))
     }
-    func export(size: PhotoExporter.Size, format: PhotoExporter.Format, quality: Double) throws -> (
+    func export(
+        size: PhotoExporter.Size, format: PhotoExporter.Format, quality: Double,
+        includeGPS: Bool? = nil
+    ) throws -> (
         URL, Int, Int
     ) {
         try Task.checkCancellation()
@@ -421,7 +503,8 @@ actor OriginalPhotoExporter {
         let url = try PhotoExporter.write(
             image, format: format, quality: quality,
             sourceData: Data(contentsOf: source, options: .mappedIfSafe),
-            sourceType: PhotoSource.typeHint(for: source), sourceFilename: sourceFilename)
+            sourceType: PhotoSource.typeHint(for: source), sourceFilename: sourceFilename,
+            includeGPS: includeGPS)
         self.image = nil
         if let output { try? FileManager.default.removeItem(at: output) }
         output = url

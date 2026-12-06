@@ -152,6 +152,7 @@ struct NumericControl: View {
     }
     private var valueButton: some View {
         Button {
+            onEditingChanged(false)
             showEntry = true
         } label: {
             // A quiet capsule says the number is editable without competing with the slider.
@@ -239,6 +240,9 @@ struct DefaultSlider: UIViewRepresentable {
         context.coordinator.parent = self
         slider.isEnabled = context.environment.isEnabled
         slider.isUserInteractionEnabled = context.environment.isEnabled
+        if !slider.isEnabled, context.coordinator.isInteracting {
+            context.coordinator.ended()
+        }
         slider.accessibilityLabel = title
         slider.accessibilityIdentifier = identifier
         slider.tintColor = slider.isEnabled ? context.environment.appAccent.uiColor : .tertiaryLabel
@@ -263,6 +267,11 @@ struct DefaultSlider: UIViewRepresentable {
         if !slider.isTracking {
             slider.setValue(position(value), animated: false)
             slider.setNeedsLayout()
+        }
+    }
+    static func dismantleUIView(_ uiView: UISlider, coordinator: Coordinator) {
+        if coordinator.isInteracting {
+            coordinator.ended()
         }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISlider, context: Context) -> CGSize? {
@@ -365,6 +374,20 @@ struct DefaultSlider: UIViewRepresentable {
             tapMovedFar = true
             onTouchFinished?()
         }
+        override func cancelTracking(with event: UIEvent?) {
+            super.cancelTracking(with: event)
+            secondTapCandidate = false
+            tapDownPoint = nil
+            onTouchFinished?()
+        }
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            if newWindow == nil {
+                secondTapCandidate = false
+                tapDownPoint = nil
+                onTouchFinished?()
+            }
+        }
         private let marker = UIView()
         private let neutralFill = UIView()
         override func tintColorDidChange() {
@@ -448,6 +471,7 @@ struct DefaultSlider: UIViewRepresentable {
         weak var slider: UISlider?
         private let feedback = UISelectionFeedbackGenerator()
         private var interacting = false
+        var isInteracting: Bool { interacting }
         private var suppressTracking = false
         private var suppressBegan = false
         private var lastEndedUptime: TimeInterval = -.infinity
@@ -469,6 +493,15 @@ struct DefaultSlider: UIViewRepresentable {
             suppressBegan = false
             if suppressTracking {
                 DispatchQueue.main.async { [weak self] in self?.suppressTracking = false }
+            }
+            guard interacting else { return }
+            if slider?.window == nil {
+                ended()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.interacting, self.slider?.isTracking != true else { return }
+                    self.ended()
+                }
             }
         }
         @objc func began() {

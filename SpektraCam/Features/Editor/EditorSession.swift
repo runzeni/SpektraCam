@@ -43,6 +43,7 @@ import OSLog
     @ObservationIgnored private var filmRevision: UInt64 = 0
     @ObservationIgnored private var filmEpoch = UUID()
     @ObservationIgnored private var renderedFilmRecipe: EditRecipe?
+    @ObservationIgnored private var memoryReducedRecipe: EditRecipe?
     private var renderedPreviewMaximum = 0
     @ObservationIgnored private var renderedPrecision = RenderPrecision.resolved
     @ObservationIgnored private let sourcePrefersDeep: Bool
@@ -444,6 +445,18 @@ import OSLog
             notifyStateChanged(immediate: true)
         }
     }
+    func endAllInteractions() {
+        let hadInteraction = interactionKey != nil
+        let hadPresentation = presentationInteractionKey != nil
+        interactionKey = nil
+        presentationInteractionKey = nil
+        if hadInteraction {
+            scheduleRefinement()
+        }
+        if hadInteraction || hadPresentation {
+            notifyStateChanged(immediate: true)
+        }
+    }
     func update(key: String, _ change: (inout EditRecipe) -> Void) {
         var next = recipe
         change(&next)
@@ -471,7 +484,14 @@ import OSLog
         lastChange = now
         let oldGeometry = recipe.geometry
         let oldRect = recipe.crop.normalizedRect
+        let oldNeedsDarkroom = recipe.needsDarkroomRender
         let changedFilm = recipe.processingRecipe != next.processingRecipe
+        if isDiscrete && interactionKey != nil {
+            interactionKey = nil
+        }
+        if changedFilm {
+            memoryReducedRecipe = nil
+        }
         recipe = next
         if let edge = next.filmEdgeLayout {
             rememberedFilmEdgeLayout = edge
@@ -483,6 +503,10 @@ import OSLog
             // Numeric entry, stock changes and switches also deserve a quick first result.
             if interactionKey == nil { scheduleRefinement() }
             renderFilm()
+        } else if isDarkroomActive && oldNeedsDarkroom && !next.needsDarkroomRender {
+            // Returning to Clean Print inside Darkroom exposes session.displayImage; ensure it refines to full quality.
+            if interactionKey == nil { scheduleRefinement() }
+            renderFilmIfNeeded()
         }
         if oldGeometry != next.geometry || oldRect != next.crop.normalizedRect {
             isRefiningPreview = false
@@ -587,6 +611,7 @@ import OSLog
     }
     func discardExport() { Task { await filmRenderer.discardExport() } }
     func resumeAfterExport() {
+        memoryReducedRecipe = nil
         scheduleRefinement()
         renderFilmIfNeeded()
     }
@@ -817,6 +842,7 @@ import OSLog
     }
 
     func resumeRendering() {
+        memoryReducedRecipe = nil
         // Saved edits need the same quick first frame as a new adjustment. This also
         // prepares the interactive cache before a user touches the first slider.
         if !hasFilmPreview && filmTask == nil { scheduleRefinement() }
@@ -861,9 +887,13 @@ import OSLog
     private func renderFilmIfNeeded() {
         let currentPrecision = RenderPrecision.resolved(
             sourcePrefersDeep: sourcePrefersDeep, use: requestedPrecisionUse)
+        let resolutionReducedMatch = memoryReducedRecipe == recipe.processingRecipe
+            && renderedFilmRecipe == recipe.processingRecipe
+            && requestedPreviewMaximum > renderedPreviewMaximum
+        let needsResolution = renderedPreviewMaximum != requestedPreviewMaximum && !resolutionReducedMatch
+        let needsPrecision = renderedPrecision != currentPrecision && !resolutionReducedMatch
         if filmTask != nil || renderedFilmRecipe != recipe.processingRecipe
-            || renderedPreviewMaximum != requestedPreviewMaximum
-            || renderedPrecision != currentPrecision
+            || needsResolution || needsPrecision
         {
             renderFilm()
         } else {
@@ -895,7 +925,8 @@ import OSLog
                 frameMaximum = maximum
                 do {
                     let image: CGImage
-                    let actualMaximum: Int
+                    var actualMaximum = maximum
+                    var actualPrecision = precision
                     do {
                         let renderer = filmRenderer
                         let job = Task {
@@ -905,12 +936,35 @@ import OSLog
                         image = try await job.value
                         guard !Task.isCancelled, filmEpoch == epoch else { return }
                         frameTask = nil
-                        actualMaximum = maximum
                     } catch is RenderMemoryBudget.Failure where maximum > 720 {
                         guard !Task.isCancelled, filmEpoch == epoch else { return }
                         frameTask = nil
-                        image = try await filmRenderer.render(requested, maximum: 720)
-                        actualMaximum = 720
+                        var candidates: [(Int, RenderPrecision.Use)] = []
+                        if precisionUse == .output && RenderPrecision.selected == .automatic {
+                            candidates.append((maximum, .interactive))
+                        }
+                        for step in [1440, 1080, 720] where step < maximum {
+                            candidates.append((step, .interactive))
+                        }
+                        var recovered: CGImage?
+                        var lastMemoryError: Error?
+                        for (candidateMax, candidateUse) in candidates {
+                            guard !Task.isCancelled, filmEpoch == epoch else { return }
+                            do {
+                                recovered = try await filmRenderer.render(
+                                    requested, maximum: candidateMax, use: candidateUse)
+                                actualMaximum = candidateMax
+                                actualPrecision = RenderPrecision.resolved(
+                                    sourcePrefersDeep: sourcePrefersDeep, use: candidateUse)
+                                break
+                            } catch is RenderMemoryBudget.Failure {
+                                lastMemoryError = RenderMemoryBudget.Failure()
+                            }
+                        }
+                        guard let recovered else {
+                            throw lastMemoryError ?? RenderMemoryBudget.Failure()
+                        }
+                        image = recovered
                     }
                     let stats = await HistogramWorker.shared.make(image)
                     guard !Task.isCancelled, filmEpoch == epoch else { return }
@@ -922,15 +976,16 @@ import OSLog
                     filmSource = image
                     filmHistogram = stats
                     renderedFilmRecipe = requested
-                    renderedPreviewMaximum = maximum
-                    renderedPrecision = precision
+                    renderedPreviewMaximum = actualMaximum
+                    renderedPrecision = actualPrecision
                     effectivePreviewMaximum = actualMaximum
                     previewWasReduced = actualMaximum < maximum
+                    memoryReducedRecipe = actualMaximum < maximum ? requested : nil
                     hasFilmPreview = true
                     isRefiningPreview = refiningCurrent
                     if precisionUse == .output && actualMaximum == maximum {
                         cacheSettledPreviewFrame(
-                            processingRecipe: requested, maximum: maximum, precision: precision,
+                            processingRecipe: requested, maximum: maximum, precision: actualPrecision,
                             image: image, histogram: stats)
                     }
                     renderGeometry()

@@ -151,7 +151,11 @@ struct DarkroomView: View {
                 setTab(hasEdge ? .filmEdge : .cleanPrint)
             }
         }
-        .onDisappear { onEditingChanged(false) }
+        .onDisappear {
+            onEditingChanged(false)
+            onEdgeEditingChanged(false)
+            onDateEditingChanged(false)
+        }
     }
 
     private func preview(paperInsets: EdgeInsets, controlInsets: EdgeInsets) -> some View {

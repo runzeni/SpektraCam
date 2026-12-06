@@ -38,8 +38,6 @@ struct DarkroomWorkspace: View {
     var outerMargin: CGFloat = 16
     var systemVerticalBar = false
     var adjustCrop: (_ groupingStarted: Bool) -> Void = { _ in }
-    @Environment(\.displayScale) private var displayScale
-    @State private var viewportLongEdge: CGFloat = 0
     @State private var pending = false
     @State private var failure: String?
     @State private var retry = 0
@@ -256,26 +254,37 @@ struct DarkroomWorkspace: View {
                 interacting = active
             },
             onDateEditingChanged: { active in
-                if session.recipe.needsDarkroomRender {
-                    session.setPresentationInteraction(key: "darkroom.dateBack", active: active)
-                    interacting = active
+                if active {
+                    if session.recipe.needsDarkroomRender {
+                        session.setPresentationInteraction(key: "darkroom.dateBack", active: true)
+                        interacting = true
+                    } else {
+                        session.setInteraction(key: "darkroom.dateBack", active: true)
+                    }
                 } else {
-                    session.setInteraction(key: "darkroom.dateBack", active: active)
+                    interacting = false
+                    session.setPresentationInteraction(key: "darkroom.dateBack", active: false)
+                    session.setInteraction(key: "darkroom.dateBack", active: false)
                 }
             },
             onDiscreteLayoutChange: { next in
+                endDarkroomInteractions()
                 session.performDiscrete(key: "darkroom.layout") { $0.printLayout = next }
             },
             onDiscreteEdgeChange: { next in
+                endDarkroomInteractions()
                 session.performDiscrete(key: "darkroom.edge.layout") { $0.filmEdgeLayout = next }
             },
             onDiscreteCleanDistressChange: { next in
+                endDarkroomInteractions()
                 session.performDiscrete(key: "darkroom.distress") { $0.distress = next }
             },
             onDiscreteDateBackChange: { next in
+                endDarkroomInteractions()
                 session.performDiscrete(key: "darkroom.dateBack") { $0.dateBack = next }
             },
             onSwitchPresentation: { wantsEdge in
+                endDarkroomInteractions()
                 if session.setFilmEdgePresentation(wantsEdge) { adjustCrop(true) }
             },
             onDistressEdited: { session.markSurfaceDistressEdited($0) },
@@ -298,15 +307,12 @@ struct DarkroomWorkspace: View {
             }
             .padding(.top, 20)
         }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.task(id: proxy.size) {
-                    viewportLongEdge = max(proxy.size.width, proxy.size.height)
-                }
-            }
-        }
         .onAppear { kickEdgeRender() }
+        .onChange(of: state.selectedTab) { _, _ in
+            endDarkroomInteractions()
+        }
         .onDisappear {
+            endDarkroomInteractions()
             edgeRenderTask?.cancel()
             edgeRenderTask = nil
             edgeInFlightSettled = false
@@ -355,16 +361,15 @@ struct DarkroomWorkspace: View {
             }
         }
     }
+    private func endDarkroomInteractions() {
+        if interacting { interacting = false }
+        session.endAllInteractions()
+    }
     private var settledMaximum: Int {
-        let thermalCap =
-            ProcessInfo.processInfo.thermalState.rawValue
+        ProcessInfo.processInfo.thermalState.rawValue
             >= ProcessInfo.ThermalState.serious.rawValue
             ? min(PreviewQuality.editorMaximum, 1080)
             : PreviewQuality.editorMaximum
-        let target = viewportLongEdge > 0
-            ? Int(ceil(viewportLongEdge * displayScale))
-            : PreviewQuality.editorMaximum
-        return min(thermalCap, max(1080, min(PreviewQuality.editorMaximum, target)))
     }
     private var currentRequest: Request {
         Request(
@@ -434,11 +439,19 @@ struct DarkroomWorkspace: View {
                 edgeInFlightSettled = nextMax > 540
                 edgeInFlightRecipe = req.recipe
                 do {
-                    let frame = try await session.filmEdgePreview(req.recipe, maximum: nextMax, use: use)
+                    let frame: CGImage
+                    var renderedMax = nextMax
+                    do {
+                        frame = try await session.filmEdgePreview(req.recipe, maximum: nextMax, use: use)
+                    } catch is RenderMemoryBudget.Failure where nextMax > 1080 {
+                        try Task.checkCancellation()
+                        frame = try await session.filmEdgePreview(req.recipe, maximum: 1080, use: use)
+                        renderedMax = nextMax
+                    }
                     try Task.checkCancellation()
                     state.edgeImage = UIImage(cgImage: frame)
                     state.edgeImageKey = req.recipe
-                    state.edgeImageMaximum = nextMax
+                    state.edgeImageMaximum = renderedMax
                 } catch is CancellationError {
                     edgeInFlightSettled = false
                     edgeInFlightRecipe = nil

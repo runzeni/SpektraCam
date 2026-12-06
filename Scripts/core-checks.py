@@ -69,7 +69,7 @@ for key, (files, arguments) in checks.items():
  if 'LibraryImages' in files and 'ImageRequestPool' not in files:
   files.append('ImageRequestPool')
 checks['image-requests'] = (['ImageRequestPool'], [])
-checks['editor-session-benchmark'] = (list(dict.fromkeys(checks['library'][0] + ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility'])), ['.'])
+checks['editor-session-benchmark'] = (list(dict.fromkeys(checks['library'][0] + ['EditorSession','Log','PhotoHistogram','PhotoCanvas','PhotoInfoPanel','PasteLookSheet','FormulaViews','FormulaCard','FormulaCode','FormulaProcess','FormulaSharing','FailureAlert','PhotoThumbnail','LUTPanel','PanelTabs','AppAccent','AdaptiveToggle','ParameterControl','PlatformCompatibility','WorkspaceLayout'])), ['.'])
 checks['editor-benchmark'] = (checks['processed-export'][0], ['.'])
 checks['lut-grain'] = (checks['processed-export'][0], ['.'])
 checks['film-edge'] = (list(dict.fromkeys(checks['processed-export'][0] + ['PrintCompositor', 'FilmEdgeRenderer', 'BatchPhotoExporter'])), ['.'])
@@ -82,6 +82,7 @@ for files, arguments in checks.values():
  if any(f in files for f in ['MetalFilmPipeline','SourceImageRenderer','ToneRenderer']) and 'PixelStore' not in files: files.append('PixelStore')
  if any(f in files for f in ['MetalFilmPipeline','PhotoRenderer']) and 'DateBackPlan' not in files: files.append('DateBackPlan')
  if 'DateBackPlan' in files and 'DateBackGlyphs' not in files: files.append('DateBackGlyphs')
+ if 'CubeLUT' in files and 'BuiltInLUTs' not in files: files.append('BuiltInLUTs')
  if 'FormulaLibrary' in files and 'BuiltInFormulae' not in files: files.append('BuiltInFormulae')
  if 'EditRecipe' in files:
   for dependency in ['PrintLayout', 'FilmEdgeSelection', 'FilmEdgeLayout', 'RecipeParts', 'Formula', 'FormulaLink', 'PhotoMetadata', 'DateBackConfig']:

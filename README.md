@@ -1,6 +1,6 @@
 # SpektraCam
 
-**v1.1 · iPhone · iPad · iOS 17+**
+**v1.2 · iPhone · iPad · iOS 17+**
 
 此 App 是基于 Andrea Volpato 的 [spektrafilm][upstream] 原生移植的 iPhone 与 iPad 照片编辑器与相机。免费、开源，支持简体中文与英文。
 
@@ -8,16 +8,16 @@ A free, open-source photo editor and camera for iPhone and iPad built on a nativ
 
 ## 功能 / Features
 
-从“照片”或“文件”导入，保留原始文件并单独保存编辑（删除的照片在“最近删除”中本地保留 30 天）。支持裁切、胶片与印相模拟、调整、颗粒、光晕、柔光、暗房装裱，以及 JPEG / PNG / 原始 RAW 导出。
+从“照片”或“文件”导入，保留原始文件并单独保存编辑（删除的照片在“最近删除”中本地保留 30 天）。图库支持 2 / 3 / 5 列双指缩放、星标筛选与排序；编辑支持裁切、胶片与印相模拟（含拍摄原片曝光测光）、调整、颗粒、光晕、柔光、暗房装裱与光谱日期/数据后背、持久化撤销与分项还原，以及可选择隐藏位置信息的 JPEG / PNG / 原始 RAW 导出。
 编辑器与暗房界面随可用空间调整：竖向时控制面板位于照片下方；横向时（iPad、iPhone Duo 及 iPhone 横屏）控制面板位于照片右侧，工具栏纵向排列在最右侧。
 
-Import from Photos or Files while keeping originals separate from edits, with 30-day local recovery in Recently Deleted. Crop, simulate film and prints, adjust color and tone, add grain, halation and diffusion, frame prints in Darkroom, and export JPEG, PNG or original RAW.
+Import from Photos or Files while keeping originals separate from edits, with 30-day local recovery in Recently Deleted. Browse with 2 / 3 / 5-column pinch zoom, Starred filtering and sorting; crop, simulate film and prints (including As-Shot metering), adjust color and tone, add grain, halation, diffusion, Darkroom framing and spectral Date & Data Back imprints, use persistent Undo and scoped resets, and export JPEG, PNG or original RAW with an optional Hide location toggle.
 Editor and Darkroom workspaces adapt to available space: stacked vertically on narrow screens, or side by side with a trailing tool rail on wide screens.
 
-内置相机：支持 DNG（Apple ProRAW / Bayer RAW）以及常规 HEIC / JPEG 拍摄。普通 iPhone 拍摄时锁定竖屏界面，iPad 与 iPhone Duo 支持自由旋转并保持统一的底部快门与曝光操控布局。
+内置相机：支持 DNG（Apple ProRAW / Bayer RAW）以及常规 HEIC / JPEG 拍摄，并提供 EZ 模式以在取景器内直接选用已存配方（含画幅亮线框）并在后台自动冲洗导出。普通 iPhone 拍摄时锁定竖屏界面，iPad 与 iPhone Duo 支持自由旋转并保持统一的底部快门与曝光操控布局。
 也可跳过 spektrafilm 管线，直接使用最多两个独立混合的 `.cube` 3D LUT（适用于编码后的 sRGB 图像）。
 
-Built-in camera: captures DNG (`Apple ProRAW` / `Bayer RAW`) on RAW-capable lenses and `HEIC` / `JPEG` on non-RAW phones, iPads and secondary lenses. Standard iPhones lock the display to portrait while shooting; iPad and iPhone Duo rotate freely while keeping the same bottom control layout.
+Built-in camera: captures DNG (`Apple ProRAW` / `Bayer RAW`) on RAW-capable lenses and `HEIC` / `JPEG` on non-RAW phones, iPads and secondary lenses, with Camera EZ Mode to shoot with any saved Formula (including brightline film-frame guides) and develop/export in the background. Standard iPhones lock the display to portrait while shooting; iPad and iPhone Duo rotate freely while keeping the same bottom control layout.
 You can also bypass the spektrafilm pipeline and blend up to two `.cube` 3D LUT slots (for encoded sRGB input).
 
 保存与管理配方，按个性化、曝光与暗房分别复制或应用；通过 `.rnformula` 文件、`#` 片段链接或二维码配方卡共享。
@@ -65,9 +65,9 @@ Photos, edits, formulae and LUTs stay on your device. Optional location access r
 
 ## 许可与致谢 / License and credits
 
-代码采用 [GPLv3](LICENSE)；spektrafilm 配置与 LUT 数据采用 [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt)。保留 Andrea Volpato 的原始署名、许可及[第三方声明](ThirdPartyNotices.txt)。
+代码采用 [GPLv3](LICENSE)；spektrafilm 配置与 LUT 数据采用 [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt)；内置配方卡字体 Inter 采用 [SIL OFL 1.1](SpektraCam/Resources/Fonts/INTER_LICENSE.txt)。保留 Andrea Volpato 的原始署名、许可及[第三方声明](ThirdPartyNotices.txt)。
 
-Code: [GPLv3](LICENSE). spektrafilm profiles and LUT data: [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt). Preserve Andrea Volpato’s attribution, the licenses and [third-party notices](ThirdPartyNotices.txt).
+Code: [GPLv3](LICENSE). spektrafilm profiles and LUT data: [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt). Bundled Inter font: [SIL OFL 1.1](SpektraCam/Resources/Fonts/INTER_LICENSE.txt). Preserve Andrea Volpato’s attribution, the licenses and [third-party notices](ThirdPartyNotices.txt).
 
 [upstream]: https://github.com/andreavolpato/spektrafilm/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
 [profile-data]: https://github.com/andreavolpato/spektrafilm/blob/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/src/spektrafilm/profiles/io.py

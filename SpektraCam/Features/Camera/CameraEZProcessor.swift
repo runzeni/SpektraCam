@@ -137,6 +137,35 @@ nonisolated enum CameraEZSettings {
     }
 }
 
+/// Captured EZ Mode settings bound to a single shutter release.
+nonisolated struct CameraEZSnapshot: Sendable {
+    let formula: Formula
+    let applyFrame: Bool
+    let applyDarkroom: Bool
+    let storage: CameraEZSettings.Storage
+    let sizeTier: PhotoExporter.SizeTier
+}
+
+/// App-scoped coordinator retaining pending EZ capture snapshots and serial background exports
+/// even when `CameraView` / `CameraModel` dismisses before ISP processing completes.
+@MainActor final class CameraEZCoordinator {
+    static let shared = CameraEZCoordinator()
+    let processor = CameraEZProcessor()
+    private var pendingByURL: [URL: CameraEZSnapshot] = [:]
+
+    func register(_ snapshot: CameraEZSnapshot, for inboxURL: URL) {
+        pendingByURL[CameraInbox.canonicalURL(inboxURL)] = snapshot
+    }
+
+    func take(for inboxURL: URL) -> CameraEZSnapshot? {
+        pendingByURL.removeValue(forKey: CameraInbox.canonicalURL(inboxURL))
+    }
+
+    func resetForTesting() {
+        pendingByURL.removeAll()
+    }
+}
+
 /// Serializes instant EZ Mode background develop + Photos exports so consecutive shots stay bounded.
 actor CameraEZProcessor {
     private var tail: Task<Void, Never>?
@@ -149,6 +178,7 @@ actor CameraEZProcessor {
         storage: CameraEZSettings.Storage,
         sizeTier: PhotoExporter.SizeTier,
         library: PhotoLibrary,
+        skipSystemPhotos: Bool = false,
         onComplete: (@MainActor @Sendable () -> Void)? = nil
     ) {
         let previous = tail
@@ -156,7 +186,8 @@ actor CameraEZProcessor {
             await previous?.value
             await process(
                 photo: photo, formula: formula, applyFrame: applyFrame,
-                applyDarkroom: applyDarkroom, storage: storage, sizeTier: sizeTier, library: library)
+                applyDarkroom: applyDarkroom, storage: storage, sizeTier: sizeTier,
+                library: library, skipSystemPhotos: skipSystemPhotos)
             if let onComplete {
                 await MainActor.run { onComplete() }
             }
@@ -171,7 +202,8 @@ actor CameraEZProcessor {
         applyDarkroom: Bool,
         storage: CameraEZSettings.Storage,
         sizeTier: PhotoExporter.SizeTier,
-        library: PhotoLibrary
+        library: PhotoLibrary,
+        skipSystemPhotos: Bool
     ) async {
         let size = CGSize(width: photo.metadata.width, height: photo.metadata.height)
         let recipe = CameraEZSettings.ezRecipe(
@@ -181,9 +213,14 @@ actor CameraEZProcessor {
             try? await library.finishEditing(photo.id, recipe: recipe)
             return
         }
+        if storage == .both {
+            // Persist the EZ recipe immediately so opening SC Library never shows an unedited DNG
+            // while the background JPEG export to Apple Photos finishes.
+            try? await library.finishEditing(photo.id, recipe: recipe)
+        }
         let (directory, luts, resources, sourceURL) = await MainActor.run {
             (
-                Bundle.main.resourceURL!,
+                library.images.resources.directory,
                 library.luts.directory,
                 library.images.resources,
                 library.files.sourceURL(photo),
@@ -199,13 +236,12 @@ actor CameraEZProcessor {
                 item, size: sizeTier.exportSize, format: .jpeg, quality: sizeTier.ezJPEGQuality,
                 includeGPS: true)
             defer { try? FileManager.default.removeItem(at: exportedURL) }
-            let skipSystemPhotos = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--ui-test-") }
-            if !skipSystemPhotos {
+            let skipsPhotos = skipSystemPhotos
+                || ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--ui-test-") }
+            if !skipsPhotos {
                 try await PhotoLibraryWriter.save(exportedURL)
             }
-            if storage == .both {
-                try await library.finishEditing(photo.id, recipe: recipe)
-            } else {
+            if storage == .photosOnly {
                 try? await library.purge([photo.id])
             }
         } catch {

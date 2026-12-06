@@ -363,7 +363,11 @@ struct PhotoDetailView: View {
                 } catch { failure = error.localizedDescription }
             }
             .disabled(working || photo == nil).accessibilityIdentifier("photo.star")
-            .accessibilityValue(starred ? "Starred" : "Not starred")
+            .accessibilityValue(
+                starred
+                    ? String(localized: "library.filter.starred", defaultValue: "Starred")
+                    : String(localized: "library.not_starred", defaultValue: "Not starred")
+            )
         }
         AdaptiveToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItemGroup(placement: .bottomBar) {

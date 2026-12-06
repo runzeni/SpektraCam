@@ -1,6 +1,6 @@
 # SpektraCam Privacy Policy · 隐私政策
 
-Effective 25 November 2026 · 生效日期：2026 年 11 月 25 日
+Effective 5 December 2026 · 生效日期：2026 年 12 月 5 日
 
 ## English
 
@@ -14,8 +14,8 @@ SpektraCam is a free, open-source on-device photo editor and camera. Your photos
 **Permissions**
 
 - **Camera** — to capture photos into the app library.
-- **Location (optional, while using the app)** — to record capture coordinates in photos taken with the camera.
-- **Add to Photos** — to save exported images when you tap Save to Photos. Photo imports use the system picker, which provides only the items you select.
+- **Location (optional, while using the app)** — to record capture coordinates in photos taken with the camera. Export also provides a **Hide location** option to omit GPS coordinates from exported images.
+- **Add to Photos** — to save exported images when you tap Save to Photos or when shooting with Camera EZ Mode configured to save to Photos. Photo imports use the system picker, which provides only the items you select.
 
 **Reverse geocoding**
 
@@ -37,8 +37,8 @@ SpektraCam 是一款免费开源的本地照片编辑与拍摄应用。除你主
 **权限**
 
 - **相机**：用于拍摄照片并存入应用图库。
-- **位置（可选，使用期间）**：用于为应用相机拍摄的照片写入地理坐标。
-- **添加到“照片”**：在你轻点“存储到‘照片’”时将导出图像写入系统图库。导入照片通过系统照片选择器完成，仅访问你选中的项目。
+- **位置（可选，使用期间）**：用于为应用相机拍摄的照片写入地理坐标；导出时可开启“隐藏位置信息”以移除导出图像中的 GPS 坐标。
+- **添加到“照片”**：在你轻点“存储到‘照片’”或启用将照片存入系统相册的相机 EZ 模式拍摄时，将导出图像写入系统图库。导入照片通过系统照片选择器完成，仅访问你选中的项目。
 
 **地点名称解析**
 

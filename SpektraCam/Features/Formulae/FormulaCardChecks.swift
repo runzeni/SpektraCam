@@ -117,7 +117,7 @@ import UIKit
         var links: [String: String] = [:]
         var sizes: [String: Any] = [:]
 
-        // Verify all 6 Built-in starter formulae generate valid scannable QR codes via linkSourceData(for:).
+        // Verify all built-in starter formulae generate valid scannable QR codes via linkSourceData(for:).
         for builtIn in BuiltInFormulae.all {
             let stored = try library.formulae.linkSourceData(for: builtIn)
             let link = try FormulaLink.url(for: stored).absoluteString
@@ -131,9 +131,9 @@ import UIKit
             }
             let read = try Formula(data: FormulaCode.file(inImage: png))
             try require(read == builtIn, "Built-in \(builtIn.name): card QR read back another formula")
-            if builtIn.name == "Autoboy '98 QD" {
-                try png.write(to: folder.appendingPathComponent("BuiltIn-Autoboy-98-QD.png"), options: .atomic)
-                sizes["BuiltIn-Autoboy-98-QD"] = [
+            if builtIn.name == "rxnCaption" {
+                try png.write(to: folder.appendingPathComponent("BuiltIn-rxnCaption.png"), options: .atomic)
+                sizes["BuiltIn-rxnCaption"] = [
                     "modules": code!.side, "characters": link.utf8.count,
                     "pixelsPerModule": FormulaCodeView.pitch(code!, side: FormulaCard.codeSide, pixelScale: FormulaCard.exportScale)
                         * FormulaCard.exportScale,

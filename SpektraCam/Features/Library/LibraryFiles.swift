@@ -403,6 +403,17 @@ nonisolated struct CameraInbox: Sendable {
     let directory: URL
     var unreadableDirectory: URL { directory.appendingPathComponent("Unreadable", isDirectory: true) }
     init(root: URL) { directory = root.appendingPathComponent("CameraInbox", isDirectory: true) }
+    /// Canonical file URL that stays identical before and after file removal on physical iOS
+    /// (`/private/var/mobile/...` vs `/var/mobile/...`) and macOS (`/private/tmp/...` vs `/tmp/...`).
+    nonisolated static func canonicalURL(_ url: URL) -> URL {
+        var path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if path.hasPrefix("/private/var/") {
+            path.removeFirst("/private".count)
+        } else if path.hasPrefix("/private/tmp/") {
+            path.removeFirst("/private".count)
+        }
+        return URL(fileURLWithPath: path)
+    }
     func store(_ data: Data, fileExtension: String = "dng") throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ext = Self.supportedExtensions.contains(fileExtension.lowercased())
@@ -442,7 +453,7 @@ nonisolated struct CameraInbox: Sendable {
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
     func quarantine(_ url: URL) throws -> URL {
-        guard url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
+        guard Self.canonicalURL(url.deletingLastPathComponent()) == Self.canonicalURL(directory),
             FileManager.default.fileExists(atPath: url.path)
         else { throw LibraryFiles.Failure.missing }
         try FileManager.default.createDirectory(at: unreadableDirectory, withIntermediateDirectories: true)
@@ -457,8 +468,8 @@ nonisolated struct CameraInbox: Sendable {
         return target
     }
     func remove(_ url: URL) throws {
-        let parent = url.deletingLastPathComponent().standardizedFileURL
-        guard parent == directory.standardizedFileURL || parent == unreadableDirectory.standardizedFileURL
+        let parent = Self.canonicalURL(url.deletingLastPathComponent())
+        guard parent == Self.canonicalURL(directory) || parent == Self.canonicalURL(unreadableDirectory)
         else {
             throw LibraryFiles.Failure.missing
         }

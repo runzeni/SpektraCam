@@ -130,8 +130,14 @@ final class AdaptiveLayoutTests: XCTestCase {
         XCTAssertEqual(flash.value as? String, "On")
         shutter.tap()
         XCTAssertTrue(app.staticTexts["camera.saved"].waitForExistence(timeout: 5))
-        // LVF switches the camera off; the shutter stays where it was and wakes it.
+        // LVF switches the camera off; the shutter and outer controls stay where they were.
         let shutterFrame = shutter.frame
+        let flip = app.buttons["camera.flip"]
+        let library = app.buttons["camera.library"]
+        let flashFrame = flash.frame
+        let flipFrame = flip.frame
+        let libraryFrame = library.frame
+        let holdFrame = hold.frame
         hold.tap()
         let screen = app.descendants(matching: .any)["camera.hold.screen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
@@ -140,10 +146,20 @@ final class AdaptiveLayoutTests: XCTestCase {
         XCTAssertFalse(app.buttons["camera.lens.24"].isEnabled)
         XCTAssertEqual(shutter.frame.midX, shutterFrame.midX, accuracy: 1)
         XCTAssertEqual(shutter.frame.midY, shutterFrame.midY, accuracy: 1)
+        XCTAssertEqual(flash.frame.minX, flashFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(flash.frame.maxX, flashFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(flip.frame.minX, flipFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(flip.frame.maxX, flipFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(library.frame.minX, libraryFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(hold.frame.maxX, holdFrame.maxX, accuracy: 0.5)
         capture(app, prefix + "camera-hold")
         shutter.tap()
         XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["camera.lens.24"].isEnabled)
+        XCTAssertEqual(flash.frame.minX, flashFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(flip.frame.maxX, flipFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(library.frame.minX, libraryFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(hold.frame.maxX, holdFrame.maxX, accuracy: 0.5)
         hold.tap()
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
         screen.tap()

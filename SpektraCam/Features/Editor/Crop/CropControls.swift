@@ -107,16 +107,20 @@ struct CropControls: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Menu {
-                Picker("135", selection: selection) {
+                Picker(selection: selection) {
                     ForEach(FilmEdgeLayout.FrameChoice.section135) { choice in
                         Text(choice.menuTitle).tag(choice)
                     }
+                } label: {
+                    Text(verbatim: "135")
                 }
                 .pickerStyle(.inline)
-                Picker("120", selection: selection) {
+                Picker(selection: selection) {
                     ForEach(FilmEdgeLayout.FrameChoice.section120) { choice in
                         Text(choice.menuTitle).tag(choice)
                     }
+                } label: {
+                    Text(verbatim: "120")
                 }
                 .pickerStyle(.inline)
             } label: {

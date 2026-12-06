@@ -173,7 +173,7 @@ struct FormulaFacts: View {
         if !needed.isEmpty {
             Section {
                 ForEach(needed, id: \.id) { lut in
-                    let installed = library.luts.items.contains { $0.id == lut.id }
+                    let installed = library.luts.availableIDs.contains(lut.id)
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent {
                             Text(
@@ -218,7 +218,7 @@ struct FormulaFacts: View {
             } header: {
                 Text(String(localized: "lut.luts", defaultValue: "LUTs"))
             } footer: {
-                if needed.contains(where: { lut in !library.luts.items.contains { $0.id == lut.id } }) {
+                if needed.contains(where: { lut in !library.luts.availableIDs.contains(lut.id) }) {
                     Text(
                         String(
                             localized: "formula.lut.note",
@@ -355,7 +355,7 @@ struct FormulaImportSheet: View {
         Task {
             do {
                 // The LUT files the sharer chose to send go to the LUT library, checked like any import.
-                for lut in carried where !library.luts.items.contains(where: { $0.id == lut.id }) {
+                for lut in carried where !library.luts.availableIDs.contains(lut.id) {
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
                         "LUT-" + UUID().uuidString, isDirectory: true)
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -399,7 +399,7 @@ struct FormulaDetailView: View {
         if let formula = library.formulae.formula(id) {
             let usesInstalledLUT =
                 formula.parts.contains(.look)
-                && library.luts.items.contains { formula.recipe.look.activeIdentifiers.contains($0.id) }
+                && library.luts.availableIDs.contains { formula.recipe.look.activeIdentifiers.contains($0) }
             List {
                 FormulaFacts(
                     library: library, formula: formula, chooseLUT: { replacing = $0 }, importLUT: { wanted = $0 })
@@ -476,7 +476,7 @@ struct FormulaDetailView: View {
             .sheet(isPresented: $showCard) { FormulaCardSheet(library: library, formula: formula) }
             .sheet(item: $replacing) { old in
                 LUTLibraryView(library: library, assigned: nil) { chosen in
-                    guard let chosen, let lut = library.luts.items.first(where: { $0.id == chosen }) else { return }
+                    guard let chosen, let lut = library.luts.lookup(chosen) else { return }
                     Task {
                         do {
                             try await library.formulae.replaceLUT(

@@ -201,6 +201,44 @@ private func densityImage(_ values: [SIMD3<Float>]) throws -> CGImage {
         precondition(library!.items.isEmpty)
         let after = try Data(contentsOf: file)
         precondition(after == identityData, "LUT management changed the external file")
+
+        // Built-in starter 3D LUTs: verify all 4 bundled rxn .cube files hash-match, render finite distinct pixels,
+        // and support favorite/hide/restore without touching user LUT storage.
+        precondition(
+            BuiltInLUTs.all.map(\.name) == ["rxnExpired", "rxnInsta", "rxnX-Pro", "rxnYellow"],
+            "Unexpected built-in LUT names: \(BuiltInLUTs.all.map(\.name))")
+        precondition(
+            library!.builtInItems.map(\.id) == BuiltInLUTs.all.map(\.id)
+                && library!.availableIDs == BuiltInLUTs.ids,
+            "Built-in LUTs not exposed on fresh LUTLibrary")
+        var renderedBuiltIns: [[SIMD4<Float>]] = []
+        for builtIn in BuiltInLUTs.all {
+            let loaded = try CubeLUT.load(id: builtIn.id, directory: library!.directory)
+            precondition(loaded.id == builtIn.id && loaded.size == 33 && library!.name(builtIn.id) == builtIn.name)
+            let out = try ToneRenderer.working(source, tone: .init(), luts: [.init(cube: loaded, mix: 1)])
+            let decoded = try PhotoColorBridge.decode(out)
+            precondition(decoded.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite })
+            renderedBuiltIns.append(decoded)
+        }
+        precondition(Set(renderedBuiltIns.map { "\($0[0])-\($0[3])" }).count == 4,
+                     "Built-in LUTs did not produce 4 distinct color transforms")
+        let firstBuiltIn = BuiltInLUTs.all[0]
+        try await library!.setFavorite(firstBuiltIn.id, true)
+        precondition(library!.favorites.contains(firstBuiltIn.id) && library!.allOrdered.first?.id == firstBuiltIn.id)
+        try await library!.setHiddenBuiltIn(firstBuiltIn.id, true)
+        precondition(
+            !library!.builtInItems.contains(where: { $0.id == firstBuiltIn.id })
+                && library!.availableIDs.contains(firstBuiltIn.id)
+                && library!.name(firstBuiltIn.id) == firstBuiltIn.name,
+            "Hiding a built-in LUT must hide it from UI while keeping saved references resolvable")
+        try await library!.restoreBuiltIns()
+        precondition(library!.builtInItems.count == 4 && library!.items.isEmpty)
+        // Re-importing a bundled built-in LUT file must not duplicate it into user items.
+        if let builtInURL = BuiltInLUTs.fileURL(for: firstBuiltIn.id) {
+            let importedBuiltIn = try await library!.importFile(builtInURL)
+            precondition(importedBuiltIn.id == firstBuiltIn.id && library!.items.isEmpty)
+        }
+
         var lutEffectsRecipe = EditRecipe()
         lutEffectsRecipe.look.mode = .lut
         let defaultHalation = lutEffectsRecipe.number("film_render.halation.halation_strength[0]")

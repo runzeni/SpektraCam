@@ -74,6 +74,7 @@ private struct NavigationBarMarginProbe: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         var action: (CGFloat) -> Void
         private var lastEmitted: CGFloat?
+        private var awaitingTransition = false
 
         init(action: @escaping (CGFloat) -> Void) {
             self.action = action
@@ -109,8 +110,17 @@ private struct NavigationBarMarginProbe: UIViewControllerRepresentable {
         }
 
         func measure() {
-            guard let navController = navigationController,
-                  navController.transitionCoordinator == nil else { return }
+            guard let navController = navigationController else { return }
+            if let coordinator = navController.transitionCoordinator {
+                if !awaitingTransition {
+                    awaitingTransition = true
+                    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                        self?.awaitingTransition = false
+                        self?.measure()
+                    }
+                }
+                return
+            }
             let navBar = navController.navigationBar
             guard !navBar.isHidden, navBar.bounds.width > 0 else { return }
 

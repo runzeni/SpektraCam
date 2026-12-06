@@ -26,7 +26,11 @@ final class FormulaRegressionTests: XCTestCase {
             app.buttons["editor.formula.save"].tap()
             let field = app.textFields["formula.save.name"]
             XCTAssertTrue(field.waitForExistence(timeout: 10))
-            field.tap(); field.typeText(name)
+            field.tap()
+            if let existing = field.value as? String, !existing.isEmpty, existing != "Name" {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+            }
+            field.typeText(name)
             app.buttons["formula.save.confirm"].tap()
             XCTAssertTrue(app.buttons["editor.formula." + name].waitForExistence(timeout: 10))
             info.tap()

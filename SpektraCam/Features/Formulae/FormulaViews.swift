@@ -6,18 +6,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 extension Formula {
-    /// Why a formula cannot be applied here, or nil when it can.
-    @MainActor func problem(luts: LUTLibrary) -> String? {
-        if parts.isEmpty {
-            return String(
-                localized: "formula.error.newer",
-                defaultValue: "This formula needs a newer version of SpektraCam.")
-        }
-        guard let missing = missingLUTs(installed: Set(luts.items.map(\.id))).first else { return nil }
-        return missing.name.isEmpty
-            ? String(localized: "formula.lut_missing_unnamed", defaultValue: "Needs a LUT that is not installed")
-            : String(localized: "formula.lut_missing", defaultValue: "Needs LUT: \(missing.name)")
-    }
     /// "F·C200 → F·CA II", or the parts alone when there is no Look.
     @MainActor func summary(luts: LUTLibrary) -> String {
         guard parts.contains(.look) else {
@@ -42,9 +30,9 @@ extension Formula {
 /// Saved formulae in the information panel: tap one to apply it, import one, or save the current look.
 struct FormulaStrip: View {
     let library: PhotoLibrary
-    /// The photo to preview each formula on. Nil shows names only: while the editor is open
-    /// it owns the renderer, and library images wait.
-    var photo: LibraryPhoto? = nil
+    let photo: LibraryPhoto
+    /// Optional live recipe when previewing inside the editor before edits are committed.
+    var baseRecipe: EditRecipe? = nil
     var activeFormulaID: UUID? = nil
     var canSave = true
     var canImport = true
@@ -128,41 +116,28 @@ struct FormulaStrip: View {
             .disabled(!canSave).accessibilityIdentifier(identifier + ".formula.save")
     }
 
-    @ViewBuilder private func formulaButton(_ formula: Formula, problem: String?) -> some View {
+    private func formulaButton(_ formula: Formula, problem: String?) -> some View {
         let isActive = activeFormulaID == formula.id
         let isFavorite = library.formulae.favorites.contains(formula.id)
-        if let photo {
-            Button {
-                apply(formula)
-            } label: {
-                tile(formula, photo: photo, problem: problem, isActive: isActive, isFavorite: isFavorite)
-            }
-            .buttonStyle(.plain)
-        } else {
-            Button {
-                apply(formula)
-            } label: {
-                HStack(spacing: 4) {
-                    if isFavorite {
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.yellow)
-                            .accessibilityHidden(true)
-                    }
-                    Text(formula.name)
-                }
-            }
-            .capsuleActionButton(selected: isActive)
+        return Button {
+            apply(formula)
+        } label: {
+            tile(formula, problem: problem, isActive: isActive, isFavorite: isFavorite)
         }
+        .buttonStyle(.plain)
     }
 
     private func tile(
-        _ formula: Formula, photo: LibraryPhoto, problem: String?, isActive: Bool, isFavorite: Bool
+        _ formula: Formula, problem: String?, isActive: Bool, isFavorite: Bool
     ) -> some View {
         VStack(spacing: 4) {
             Group {
-                if problem == nil, let preview = library.preview(photo, applying: formula) {
-                    PhotoThumbnail(photo: preview, images: library.images, showsBadges: false)
+                if problem == nil,
+                    let preview = library.preview(photo, base: baseRecipe, applying: formula)
+                {
+                    PhotoThumbnail(
+                        photo: preview, images: library.images, showsBadges: false,
+                        bypassesPause: true)
                 } else {
                     Color(uiColor: .secondarySystemBackground).overlay {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
@@ -351,7 +326,7 @@ struct SaveFormulaSheet: View {
         saving = true
         Task {
             do {
-                let references = library.luts.items.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
+                let references = library.luts.allAvailableItems.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
                 let saved = try await library.formulae.save(
                     Formula(
                         name: targetName, note: note, parts: chosen, from: recipe, luts: references,
@@ -367,7 +342,7 @@ struct SaveFormulaSheet: View {
         saving = true
         Task {
             do {
-                let references = library.luts.items.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
+                let references = library.luts.allAvailableItems.map { Formula.LUT(id: $0.id, name: $0.name, size: $0.size) }
                 let updated = try await library.formulae.update(
                     Formula(
                         id: existing.id, created: existing.created,

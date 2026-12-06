@@ -964,13 +964,109 @@ import UniformTypeIdentifiers
         precondition(lib!.filteredPhotos(.starred).isEmpty)
         print("PASS: V4 StarredRecord persistence, LibraryFilter (.starred/.edited), and LibrarySortOrder (.dateCaptured/.dateAdded)")
 
-        // Built-in starters are cleared; test user formula conflict disambiguation, in-place update, Frame centering, and badge tracking.
-        precondition(BuiltInFormulae.all.isEmpty, "Expected empty BuiltInFormulae.all")
+        // Built-in starter formulae: verify rxnCaption (#1) and rxnBW (#2) match IMG_2027.PNG / IMG_2034.PNG
+        // QR payloads bit-for-bit, never collide with existing user formulae, and never write into BuiltInFormulae.ids.
+        let expectedCaptionID = UUID(uuidString: "A1000001-0000-4000-8000-000000000001")!
+        let expectedBWID = UUID(uuidString: "A1000002-0000-4000-8000-000000000002")!
+        precondition(BuiltInFormulae.all.count == 2, "Expected 2 built-in starter formulae, got \(BuiltInFormulae.all.count)")
+        let builtInCaption = BuiltInFormulae.all[0]
+        let builtInBW = BuiltInFormulae.all[1]
+        precondition(
+            builtInCaption.id == expectedCaptionID
+                && builtInCaption.name == "rxnCaption"
+                && builtInCaption.note == "#1"
+                && builtInCaption.parts == [.look, .frame, .darkroom],
+            "Unexpected built-in #1 metadata: \(builtInCaption.id) \(builtInCaption.name)")
+        precondition(
+            builtInBW.id == expectedBWID
+                && builtInBW.name == "rxnBW"
+                && builtInBW.note == "#2"
+                && builtInBW.parts == [.look, .frame, .darkroom],
+            "Unexpected built-in #2 metadata: \(builtInBW.id) \(builtInBW.name)")
+        let qrCaptionPayload = "https://runzeni.github.io/spektracam/f#2.03UPGDX0VV8BVM2AUO2WGP67K4YC482IXGMQEHQII5MA4L5E1CPB4NR390EZM5LQ7AHUP905BUHWLHR8X5HGJ5M83PK3F75PEZY7NG9JVMD3XJJ1ZENZFCNRO4IU0NCJRP3648A2KI2BNY38LZ8LEMX6HAGE9WTX63ZFPH8RJIWF90QU0JRI54IC8R60XF3N6H0G7S6VMHP49E4VT9B623TKPROZ3XFQMBL5ZOG5I2E0R9C"
+        let qrCaptionFormula = try Formula(data: try FormulaLink.file(from: qrCaptionPayload))
+        precondition(
+            qrCaptionFormula.note == builtInCaption.note
+                && qrCaptionFormula.parts == builtInCaption.parts
+                && qrCaptionFormula.recipe == builtInCaption.recipe
+                && qrCaptionFormula.luts == builtInCaption.luts,
+            "Built-in rxnCaption diverged from IMG_2027.PNG QR formula payload")
+        let qrBWPayload = "https://runzeni.github.io/spektracam/f#2.000ELV0EH3V05X9M7N9ZZM7UW4HO1770Z1FFJ48IVPMA99RX35IBAPX7VXL06DM3UP0GA7709CUTE03GQ0XK9JPF0IYOVR5RAJTGQ3NGB0A48W00B3BP5D94W03DKCJ4V5Z50B4UEW664921T7U7AS76IJA66Q99BXYAG08I9OOA999D1DR1V9SLF1R101GIXE9QJ502S5WZWH69S"
+        let qrBWFormula = try Formula(data: try FormulaLink.file(from: qrBWPayload))
+        precondition(
+            qrBWFormula.name == builtInBW.name
+                && qrBWFormula.note == builtInBW.note
+                && qrBWFormula.parts == builtInBW.parts
+                && qrBWFormula.recipe == builtInBW.recipe
+                && qrBWFormula.luts == builtInBW.luts,
+            "Built-in rxnBW diverged from IMG_2034.PNG QR formula payload")
         try await lib!.formulae.load()
-        precondition(lib!.formulae.builtInItems.isEmpty, "Expected no built-in formulae")
+        precondition(
+            lib!.formulae.builtInItems.map(\.id) == [expectedCaptionID, expectedBWID],
+            "Expected built-in rxnCaption and rxnBW in builtInItems")
+        let builtInData = try builtInCaption.data()
+        let builtInArrival = await lib!.formulae.arrival(of: builtInData)
+        precondition(
+            builtInArrival == .same,
+            "Re-importing built-in rxnCaption must report .same")
+        let importedBuiltInCopyID = try await lib!.formulae.add(builtInData, conflict: .replace)
+        precondition(
+            !BuiltInFormulae.isBuiltIn(importedBuiltInCopyID),
+            "Importing a built-in formula file must never store under BuiltInFormulae.ids")
+        try await lib!.formulae.remove([importedBuiltInCopyID])
+
+        // Existing user formula already named "rxnCaption" on disk must never be altered or renamed to "_1".
+        let legacyUserID = UUID()
+        var legacyUserRecipe = EditRecipe()
+        legacyUserRecipe.look.enabled = true
+        legacyUserRecipe.filmID = "kodak_gold_200"
+        let legacyUserFormula = try Formula(
+            id: legacyUserID, created: clock, name: "rxnCaption", note: "User original",
+            parts: [.look], from: legacyUserRecipe, luts: [])
+        try FileManager.default.createDirectory(at: lib!.formulae.directory, withIntermediateDirectories: true)
+        try legacyUserFormula.data().write(to: lib!.formulae.fileURL(legacyUserID), options: .atomic)
+        try await lib!.formulae.load()
+        precondition(
+            lib!.formulae.formula(legacyUserID)?.name == "rxnCaption"
+                && lib!.formulae.builtInItems.map(\.id) == [expectedCaptionID, expectedBWID],
+            "Existing user rxnCaption collided with built-in starter on load")
+        let updatedLegacyUser = try await lib!.formulae.update(
+            try Formula(
+                id: legacyUserID, created: legacyUserFormula.created, name: "rxnCaption",
+                note: "User edited", parts: [.look], from: legacyUserRecipe, luts: []))
+        precondition(
+            updatedLegacyUser.id == legacyUserID && updatedLegacyUser.name == "rxnCaption",
+            "Updating existing user rxnCaption renamed it to \(updatedLegacyUser.name)")
+        try await lib!.formulae.rename(legacyUserID, name: "rxnCaption", note: "User note 2")
+        precondition(
+            lib!.formulae.formula(legacyUserID)?.name == "rxnCaption"
+                && lib!.formulae.formula(legacyUserID)?.note == "User note 2",
+            "Renaming note on existing user rxnCaption altered its name")
+        try await lib!.formulae.remove([legacyUserID])
+
+        // Unified Editor FormulaStrip preview: works with live baseRecipe and renders while editor pauses ImageRequestPool.
         guard let ezCandidate = lib!.photos.first else {
             preconditionFailure("Missing target photo")
         }
+        let editorPauseOwner = UUID()
+        await lib!.images.beginEditing(owner: editorPauseOwner)
+        do {
+            var liveBase = EditRecipe()
+            liveBase.look.enabled = true
+            liveBase.filmID = "kodak_gold_200"
+            guard let captionPreview = lib!.preview(ezCandidate, base: liveBase, applying: builtInCaption),
+                let bwPreview = lib!.preview(ezCandidate, base: liveBase, applying: builtInBW)
+            else {
+                preconditionFailure("Formula preview failed during active editor session")
+            }
+            precondition(captionPreview.isEphemeralPreview && bwPreview.isEphemeralPreview)
+            let captionThumb = try await lib!.images.cameraThumbnail(captionPreview)
+            let bwThumb = try await lib!.images.cameraThumbnail(bwPreview)
+            precondition(captionThumb.width > 0 && bwThumb.width > 0, "Formula tile thumbnails failed while editor paused pool")
+        }
+        await lib!.images.endEditing(owner: editorPauseOwner)
+
+        // Test user formula conflict disambiguation, in-place update, Frame centering, and badge tracking.
         var sampleRecipe = EditRecipe()
         sampleRecipe.look.enabled = true
         sampleRecipe.filmID = "kodak_portra_400"

@@ -172,9 +172,16 @@ struct LUTLibraryContent: View {
     @State private var failure: String?
     @State private var renaming: InstalledLUT?
     @State private var name = ""
-    private var matches: [InstalledLUT] {
+    private var userMatches: [InstalledLUT] {
         library.luts.items.filter {
             search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
+        }
+    }
+    private var builtInMatches: [InstalledLUT] {
+        let userIDs = Set(library.luts.items.map(\.id))
+        return library.luts.builtInItems.filter {
+            !userIDs.contains($0.id)
+                && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
     }
     var body: some View {
@@ -186,48 +193,50 @@ struct LUTLibraryContent: View {
                 }.foregroundStyle(.primary)
                     .accessibilityIdentifier("lut.none")
             }
-            ForEach(matches) { item in
-                if editing {
-                    row(item).tag(item.id)
-                } else {
-                    Button {
-                        if let choose {
-                            choose(item.id)
-                            dismiss()
-                        } else {
-                            rename(item)
+            if !userMatches.isEmpty {
+                Section(
+                    builtInMatches.isEmpty
+                        ? ""
+                        : String(localized: "lut.section.mine", defaultValue: "My LUTs")
+                ) {
+                    ForEach(userMatches) { item in
+                        lutRow(item, builtIn: false)
+                    }
+                    .onMove { offsets, destination in
+                        guard search.isEmpty, !working else { return }
+                        working = true
+                        Task {
+                            do { try await library.luts.move(from: offsets, to: destination) } catch {
+                                failure = error.localizedDescription
+                            }
+                            working = false
                         }
-                    } label: {
-                        row(item)
                     }
-                    .foregroundStyle(.primary).accessibilityIdentifier("lut.choose." + item.id)
-                    .contextMenu {
-                        Button(
-                            String(localized: "lut.rename", defaultValue: "Rename"),
-                            systemImage: "pencil"
-                        ) { rename(item) }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button(String(localized: "lut.rename", defaultValue: "Rename")) {
-                            rename(item)
-                        }.tint(.gray)
+                    .moveDisabled(!search.isEmpty || working)
+                }
+            }
+            if !builtInMatches.isEmpty {
+                Section(String(localized: "formula.section.built_in", defaultValue: "Built-in")) {
+                    ForEach(builtInMatches) { item in
+                        lutRow(item, builtIn: true)
                     }
                 }
             }
-            .onMove { offsets, destination in
-                guard search.isEmpty, !working else { return }
-                working = true
-                Task {
-                    do { try await library.luts.move(from: offsets, to: destination) } catch {
-                        failure = error.localizedDescription
-                    }
-                    working = false
-                }
-            }
-            .moveDisabled(!search.isEmpty || working)
         }
         .environment(\.editMode, .constant(editing ? .active : .inactive))
-        .overlay { if working { ImportProgress(text: progress) } }
+        .overlay {
+            if working {
+                ImportProgress(text: progress)
+            } else if library.luts.allItems.isEmpty && choose == nil {
+                ContentUnavailableView(
+                    String(localized: "lut.empty", defaultValue: "No LUTs"),
+                    systemImage: "cube.transparent",
+                    description: Text(
+                        String(
+                            localized: "lut.empty_hint",
+                            defaultValue: "Import .cube 3D LUT files to use them in Develop.")))
+            }
+        }
         .toolbar {
             if showsCloseButton {
                 ToolbarItem(placement: .topBarLeading) {
@@ -250,11 +259,30 @@ struct LUTLibraryContent: View {
                     "lut.library.select")
             }
             ToolbarItem(placement: .bottomBar) {
-                Button(
-                    String(localized: "common.import", defaultValue: "Import"),
-                    systemImage: "plus"
-                ) { showImport = true }
-                .disabled(working).accessibilityIdentifier("lut.import")
+                if library.luts.hiddenBuiltInIDs.isEmpty {
+                    Button(
+                        String(localized: "common.import", defaultValue: "Import"),
+                        systemImage: "plus"
+                    ) { showImport = true }
+                    .disabled(working).accessibilityIdentifier("lut.import")
+                } else {
+                    Menu {
+                        Button(
+                            String(localized: "library.from_files", defaultValue: "From Files"),
+                            systemImage: "folder"
+                        ) { showImport = true }
+                        Divider()
+                        Button(
+                            String(localized: "formula.restore_built_ins", defaultValue: "Restore Built-ins"),
+                            systemImage: "arrow.counterclockwise"
+                        ) {
+                            run { try await library.luts.restoreBuiltIns() }
+                        }
+                    } label: {
+                        Label(String(localized: "common.import", defaultValue: "Import"), systemImage: "plus")
+                    }
+                    .disabled(working).accessibilityIdentifier("lut.import")
+                }
             }
             AdaptiveToolbarSpacer(.flexible, placement: .bottomBar)
             AdaptiveToolbarItem(placement: .bottomBar, background: .hidden) {
@@ -323,8 +351,87 @@ struct LUTLibraryContent: View {
         }
         .failureAlert(String(localized: "lut.lut_library", defaultValue: "LUT Library"), message: $failure)
     }
+    @ViewBuilder private func lutRow(_ item: InstalledLUT, builtIn: Bool) -> some View {
+        if editing && !builtIn {
+            row(item).tag(item.id)
+        } else {
+            let favorite = library.luts.favorites.contains(item.id)
+            Group {
+                if let choose {
+                    Button {
+                        choose(item.id)
+                        dismiss()
+                    } label: {
+                        row(item)
+                    }
+                    .foregroundStyle(.primary)
+                } else if !builtIn {
+                    Button {
+                        rename(item)
+                    } label: {
+                        row(item)
+                    }
+                    .foregroundStyle(.primary)
+                } else {
+                    row(item)
+                }
+            }
+            .accessibilityIdentifier("lut.choose." + item.id)
+            .contextMenu {
+                if !builtIn {
+                    Button(
+                        String(localized: "lut.rename", defaultValue: "Rename"),
+                        systemImage: "pencil"
+                    ) { rename(item) }
+                }
+                favoriteButton(item, favorite)
+                if builtIn {
+                    Button(
+                        String(localized: "formula.hide", defaultValue: "Hide"),
+                        systemImage: "eye.slash",
+                        role: .destructive
+                    ) {
+                        run { try await library.luts.setHiddenBuiltIn(item.id, true) }
+                    }
+                }
+            }
+            .swipeActions(edge: .trailing) {
+                if builtIn {
+                    Button(String(localized: "formula.hide", defaultValue: "Hide")) {
+                        run { try await library.luts.setHiddenBuiltIn(item.id, true) }
+                    }
+                    .tint(.gray)
+                } else {
+                    Button(String(localized: "lut.rename", defaultValue: "Rename")) {
+                        rename(item)
+                    }
+                    .tint(.gray)
+                }
+            }
+            .swipeActions(edge: .leading) { favoriteButton(item, favorite).tint(.yellow) }
+        }
+    }
+    private func favoriteButton(_ item: InstalledLUT, _ favorite: Bool) -> some View {
+        Button(
+            favorite
+                ? String(localized: "formula.unfavorite", defaultValue: "Unfavorite")
+                : String(localized: "formula.favorite", defaultValue: "Favorite"),
+            systemImage: favorite ? "star.slash" : "star"
+        ) { run { try await library.luts.setFavorite(item.id, !favorite) } }
+    }
+    private func run(_ work: @escaping () async throws -> Void) {
+        working = true
+        Task {
+            do { try await work() } catch { failure = error.localizedDescription }
+            working = false
+        }
+    }
     private func row(_ item: InstalledLUT) -> some View {
-        HStack {
+        HStack(spacing: 6) {
+            if library.luts.favorites.contains(item.id) {
+                Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
+                    .accessibilityLabel(String(localized: "formula.favorite", defaultValue: "Favorite"))
+            }
             Text(item.name).lineLimit(2)
             Spacer()
             Text("\(item.size)³").font(.caption2).foregroundStyle(.secondary)

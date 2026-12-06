@@ -157,8 +157,17 @@ nonisolated struct CubeLUT: Sendable {
     }
     static func load(id: String, directory: URL) throws -> Self {
         guard validID(id) else { throw Failure.missing }
-        let url = directory.appendingPathComponent(id).appendingPathExtension("cube")
-        guard FileManager.default.fileExists(atPath: url.path) else { throw Failure.missing }
+        let userURL = directory.appendingPathComponent(id).appendingPathExtension("cube")
+        let url: URL
+        if FileManager.default.fileExists(atPath: userURL.path) {
+            url = userURL
+        } else if let builtInURL = BuiltInLUTs.fileURL(for: id),
+            FileManager.default.fileExists(atPath: builtInURL.path)
+        {
+            url = builtInURL
+        } else {
+            throw Failure.missing
+        }
         let data = try Data(contentsOf: url)
         guard hash(data) == id else {
             throw Failure.format(

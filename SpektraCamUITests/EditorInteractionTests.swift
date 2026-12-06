@@ -1404,7 +1404,9 @@ final class EditorInteractionTests: XCTestCase {
         drag(halation, to: 0.8)
         let amount =
             app.buttons["film_render.halation.halation_amount.value"].value as? String ?? ""
-        XCTAssertGreaterThan(Double(amount.split(separator: " ").first ?? "0") ?? 0, 20)
+        let halationValue = Double(amount.split(separator: " ").first ?? "0") ?? 0
+        XCTAssertGreaterThan(halationValue, 10)
+        XCTAssertLessThanOrEqual(halationValue, 20)
         app.buttons["effects.section.diffusion"].tap()
         for key in ["camera.diffusion_filter.active", "enlarger.diffusion_filter.active"] {
             let toggle = app.descendants(matching: .any).matching(identifier: key).firstMatch

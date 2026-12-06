@@ -369,10 +369,71 @@ import UniformTypeIdentifiers
         precondition(UserDefaults.standard.string(forKey: CameraModel.preferredFormatKey) == CameraFormat.heic.rawValue)
         precondition(UserDefaults.standard.bool(forKey: CameraModel.preferredHighResolutionKey) == true)
         persistModel.ezEnabled = true
-        // With no saved or built-in formulae, isEZActive stays false so camera never stalls in half-EZ state.
-        precondition(!persistModel.isEZActive, "isEZActive must be false when no formulae exist")
+        // With the bundled Autoboy Caption built-in starter, EZ Mode activates immediately out of the box.
+        precondition(
+            persistModel.isEZActive
+                && persistModel.ezFormula?.id == BuiltInFormulae.all.first?.id,
+            "isEZActive must activate with bundled built-in Autoboy Caption")
+        // Hiding all built-ins (with no user formulae) deactivates EZ Mode cleanly.
+        for builtIn in BuiltInFormulae.all {
+            try await library.formulae.setHiddenBuiltIn(builtIn.id, true)
+        }
+        precondition(!persistModel.isEZActive, "isEZActive must be false when no formulae are visible")
+        try await library.formulae.restoreBuiltIns()
+        precondition(persistModel.isEZActive, "Restoring built-ins must reactivate EZ Mode")
         // EZ Mode caps high-res temporarily without erasing the user's persisted preference.
         precondition(UserDefaults.standard.bool(forKey: CameraModel.preferredHighResolutionKey) == true)
+
+        // Halation amount multiplier range must be 0x...20x (while preserving uncapped manual input).
+        let halationDef = ParameterDefinition.byPath["film_render.halation.halation_amount"]
+        precondition(
+            halationDef?.sliderRange == 0.0...20.0 && halationDef?.minimum == 0.0 && halationDef?.maximum == nil,
+            "Expected halation_amount sliderRange 0...20, got \(String(describing: halationDef?.sliderRange))")
+
+        // CameraInbox.canonicalURL must collapse iOS /private/var/... and /var/... even for deleted files,
+        // preventing EZ Mode and thumbnail coordinator URL key misses after removeCapture(url).
+        let varURL = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/TEST/CameraInbox/IMG_0050.dng")
+        let privateVarURL = URL(fileURLWithPath: "/private/var/mobile/Containers/Data/Application/TEST/CameraInbox/IMG_0050.dng")
+        precondition(
+            CameraInbox.canonicalURL(varURL) == CameraInbox.canonicalURL(privateVarURL)
+                && CameraInbox.canonicalURL(privateVarURL).path == varURL.path,
+            "canonicalURL failed to unify /private/var and /var paths")
+        let tmpPath = temp.appendingPathComponent("deleted-canonical-check.dng").path
+        let privateTmpURL = URL(fileURLWithPath: tmpPath.hasPrefix("/private") ? tmpPath : "/private" + tmpPath)
+        let plainTmpURL = URL(fileURLWithPath: privateTmpURL.path.replacingOccurrences(of: "/private/tmp/", with: "/tmp/"))
+        precondition(
+            CameraInbox.canonicalURL(privateTmpURL) == CameraInbox.canonicalURL(plainTmpURL),
+            "canonicalURL failed to unify /private/tmp and /tmp for nonexistent file")
+        var crossPrefixCoord = CameraThumbnailCoordinator()
+        let tPrefix = crossPrefixCoord.issueToken(
+            format: .proRAW, highResolution: false, standardMegapixels: 12, flash: false)
+        crossPrefixCoord.didStoreToInbox(
+            result: .init(
+                token: tPrefix,
+                url: varURL,
+                requestedDimensions: dims,
+                resolvedDimensions: dims,
+                deliveredWidth: 120,
+                deliveredHeight: 90,
+                thumbnail: still1,
+                exposureMs: 1,
+                serializationMs: 1,
+                writeMs: 1))
+        let committedPrefix = crossPrefixCoord.didRecoverImports([privateVarURL: futurePhoto])
+        precondition(
+            committedPrefix?.id == futurePhoto.id,
+            "CameraThumbnailCoordinator missed commit across /var vs /private/var URLs")
+
+        // CameraEZCoordinator must match shots across /var vs /private/var canonical URLs.
+        CameraEZCoordinator.shared.resetForTesting()
+        let ezSnap = CameraEZSnapshot(
+            formula: BuiltInFormulae.all[0], applyFrame: true, applyDarkroom: true,
+            storage: .both, sizeTier: .large)
+        CameraEZCoordinator.shared.register(ezSnap, for: varURL)
+        precondition(
+            CameraEZCoordinator.shared.take(for: privateVarURL)?.formula.id == BuiltInFormulae.all[0].id
+                && CameraEZCoordinator.shared.take(for: varURL) == nil,
+            "CameraEZCoordinator failed canonical URL lookup or single-consume semantics")
 
         let savedSizeTier = UserDefaults.standard.object(forKey: CameraEZSettings.sizeTierKey)
         let savedApplyFrame = UserDefaults.standard.object(forKey: CameraEZSettings.applyFrameKey)
@@ -442,6 +503,72 @@ import UniformTypeIdentifiers
         precondition(ezApplied?.appliedFormulaLabel?.contains("Autoboy") == true
                      && ezApplied?.dateBack?.isActiveInFrame == true,
                      ".appOnly did not persist EZ recipe onto photo")
+
+        // EZ Mode .both via CameraInbox -> recoverCaptureBatch -> CameraEZProcessor (skipSystemPhotos: true).
+        let inbox = CameraInbox(root: library.files.root)
+        let bothStored = try inbox.store(
+            makeJPEG(exifDate: "2026:12:03 12:01:00", r: 0.7, g: 0.3, b: 0.2),
+            fileExtension: "jpg")
+        let bothReport = await library.recoverCaptureBatch(includeQuarantined: false)
+        guard let bothPhoto = bothReport.importedByURL[CameraInbox.canonicalURL(bothStored)] else {
+            preconditionFailure(".both CameraInbox canonical URL lookup missed in importedByURL")
+        }
+        await withCheckedContinuation { continuation in
+            Task {
+                await processor.enqueue(
+                    photo: bothPhoto,
+                    formula: BuiltInFormulae.all[0],
+                    applyFrame: true,
+                    applyDarkroom: true,
+                    storage: .both,
+                    sizeTier: .large,
+                    library: library,
+                    skipSystemPhotos: true,
+                    onComplete: { continuation.resume() })
+            }
+        }
+        precondition(
+            library.photo(bothPhoto.id)?.hasEdits == true,
+            ".both must keep edited photo in App Library")
+        let bothApplied = try library.recipe(bothPhoto.id)
+        precondition(
+            bothApplied?.appliedFormulaLabel?.contains("rxnCaption") == true,
+            ".both did not persist rxnCaption EZ recipe onto photo")
+        precondition(
+            BuiltInFormulae.all.count == 2 && BuiltInFormulae.all[1].name == "rxnBW",
+            "Expected rxnBW as second built-in formula")
+        let bwEZ = CameraEZSettings.ezRecipe(
+            from: BuiltInFormulae.all[1], applyFrame: true, applyDarkroom: true,
+            imageSize: CGSize(width: 4032, height: 3024))
+        precondition(
+            bwEZ.tone.monochrome && bwEZ.filmEdgeLayout != nil && bwEZ.appliedFormulaLabel == "rxnBW",
+            "rxnBW EZ recipe missing monochrome or film edge")
+
+        // EZ Mode .photosOnly via CameraInbox -> recoverCaptureBatch -> CameraEZProcessor (skipSystemPhotos: true).
+        let photosOnlyStored = try inbox.store(
+            makeJPEG(exifDate: "2026:12:03 12:02:00", r: 0.2, g: 0.6, b: 0.8),
+            fileExtension: "jpg")
+        let photosOnlyReport = await library.recoverCaptureBatch(includeQuarantined: false)
+        guard let photosOnlyPhoto = photosOnlyReport.importedByURL[CameraInbox.canonicalURL(photosOnlyStored)] else {
+            preconditionFailure(".photosOnly CameraInbox canonical URL lookup missed in importedByURL")
+        }
+        await withCheckedContinuation { continuation in
+            Task {
+                await processor.enqueue(
+                    photo: photosOnlyPhoto,
+                    formula: BuiltInFormulae.all[0],
+                    applyFrame: true,
+                    applyDarkroom: true,
+                    storage: .photosOnly,
+                    sizeTier: .large,
+                    library: library,
+                    skipSystemPhotos: true,
+                    onComplete: { continuation.resume() })
+            }
+        }
+        precondition(
+            library.photo(photosOnlyPhoto.id) == nil,
+            ".photosOnly must purge photo from App Library after successful export")
 
         print("PASS: camera thumbnail token handoff, out-of-order burst immunity, future-date latestAddedPhoto immunity, write-failure revert, pause-bypassing cameraThumbnail, exposure bias clamping, format/resolution persistence, Camera EZ Mode, and CameraModel lifecycle reconciliation")
     }

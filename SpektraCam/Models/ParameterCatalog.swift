@@ -146,7 +146,7 @@ extension ParameterDefinition {
             "film_render.halation.halation_amount",
             String(
                 localized: "parameter.film_render.halation.halation_amount.title",
-                defaultValue: "Halation amount"), 1.0, 0.0...50.0, step: 0.05, minimum: 0.0,
+                defaultValue: "Halation amount"), 1.0, 0.0...20.0, step: 0.05, minimum: 0.0,
             maximum: nil, unit: "×"),
         .number(
             "film_render.halation.halation_spatial_scale",

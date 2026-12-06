@@ -193,10 +193,18 @@ struct EditorView: View {
             darkroomState.releaseTransientImages(keepEdgePreview: showDarkroom)
         }
         .onChange(of: activeTool) { _, _ in
+            session.endAllInteractions()
             showOriginal = false
             panelExpanded = false
         }
+        .onChange(of: adjustSection) { _, _ in
+            session.endAllInteractions()
+        }
+        .onChange(of: effectsSection) { _, _ in
+            session.endAllInteractions()
+        }
         .onChange(of: showDarkroom, initial: true) { _, active in
+            session.endAllInteractions()
             session.isDarkroomActive = active
             if !active { session.resumeRendering() }
         }
@@ -382,17 +390,20 @@ struct EditorView: View {
                 canCopy: session.hasEdits, canPaste: library.copiedLook != nil,
                 copy: { library.copyLook(session.recipe, from: photoID) },
                 paste: { showPasteLook = true }),
-            formulae: FormulaStrip(
-                library: library, activeFormulaID: session.recipe.appliedFormula?.id,
-                canSave: session.hasEdits, identifier: "editor",
-                importer: $formulaImporter,
-                apply: { formula in
-                    session.update(key: "formula.apply") {
-                        $0 = formula.applied(
-                            to: $0, rawTarget: session.photo.rawTemperature != nil)
-                    }
-                },
-                save: { showSaveFormula = true })
+            formulae: photoID.flatMap { library.photo($0) }.map { currentPhoto in
+                FormulaStrip(
+                    library: library, photo: currentPhoto, baseRecipe: session.recipe,
+                    activeFormulaID: session.recipe.appliedFormula?.id,
+                    canSave: session.hasEdits, identifier: "editor",
+                    importer: $formulaImporter,
+                    apply: { formula in
+                        session.performDiscrete(key: "formula.apply") {
+                            $0 = formula.applied(
+                                to: $0, rawTarget: session.photo.rawTemperature != nil)
+                        }
+                    },
+                    save: { showSaveFormula = true })
+            }
         )
         .frame(maxWidth: .infinity)
         .padding(.leading, outerMargin)

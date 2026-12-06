@@ -425,10 +425,11 @@ import SwiftData
             }
             for url in targets {
                 do {
+                    let canonicalURL = CameraInbox.canonicalURL(url)
                     let photo = try await importPhoto(url, deletedPolicy: .ignoreBackgroundRetry)
                     try await files.removeCapture(url)
                     report.imported += 1
-                    report.importedByURL[url.standardizedFileURL] = photo
+                    report.importedByURL[canonicalURL] = photo
                 } catch LibraryFiles.Failure.image {
                     if url.deletingLastPathComponent().lastPathComponent != "Unreadable" {
                         if let quarantined = try? await files.quarantineCapture(url) {
@@ -453,7 +454,7 @@ import SwiftData
         for record in records.values {
             if let data = record.recipeData {
                 guard let recipe = try? JSONDecoder().decode(EditRecipe.self, from: data) else {
-                    return Set(luts.items.map(\.id))
+                    return luts.availableIDs
                 }
                 ids.formUnion(recipe.look.activeIdentifiers)
             }
@@ -557,7 +558,7 @@ import SwiftData
     @discardableResult func applyFormula(
         _ formula: Formula, parts: Set<EditRecipe.Part>? = nil, to ids: Set<UUID>
     ) async throws -> PasteOutcome {
-        guard formula.missingLUTs(installed: Set(luts.items.map(\.id))).isEmpty else {
+        guard formula.missingLUTs(installed: luts.availableIDs).isEmpty else {
             throw CubeLUT.Failure.missing
         }
         return try await apply(
@@ -566,18 +567,24 @@ import SwiftData
             appliedFormula: (id: formula.id, name: formula.name))
     }
     /// The photo as a formula would leave it, for a thumbnail. Nothing is saved.
-    func preview(_ photo: LibraryPhoto, applying formula: Formula) -> LibraryPhoto? {
+    func preview(
+        _ photo: LibraryPhoto, base: EditRecipe? = nil, applying formula: Formula
+    ) -> LibraryPhoto? {
         guard !formula.parts.isEmpty,
-            formula.missingLUTs(installed: Set(luts.items.map(\.id))).isEmpty,
-            let saved = try? recipe(photo.id) ?? EditorDefaults.originalRecipe(temperature: nil),
-            saved.upstreamRevision == formula.recipe.upstreamRevision
+            formula.missingLUTs(installed: luts.availableIDs).isEmpty,
+            let current = base ?? (try? recipe(photo.id) ?? EditorDefaults.originalRecipe(temperature: nil)),
+            current.upstreamRevision == formula.recipe.upstreamRevision
         else { return nil }
-        var next = formula.applied(to: saved, rawTarget: photo.isRAW, rollRandomCaption: false)
+        var next = formula.applied(to: current, rawTarget: photo.isRAW, rollRandomCaption: false)
         if photo.metadata.width > 0, photo.metadata.height > 0 {
             next.constrainFilmEdgeCrop(
                 imageSize: CGSize(width: photo.metadata.width, height: photo.metadata.height))
         }
-        guard next.withoutAppliedFormula != saved.withoutAppliedFormula else { return photo }
+        let committed = photo.recipeData.flatMap { try? JSONDecoder().decode(EditRecipe.self, from: $0) }
+            ?? EditorDefaults.originalRecipe(temperature: nil)
+        if next.withoutAppliedFormula == committed.withoutAppliedFormula {
+            return photo
+        }
         guard let data = try? LibraryPhoto.recipeData(next) else { return nil }
         var result = photo
         result.recipeData = data

@@ -194,8 +194,18 @@ actor FormulaFiles {
         items += found.values.sorted { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
         return (items, Set(saved.favorites), hidden)
     }
-    private func existingNames(excluding excludedID: UUID? = nil) -> [String] {
-        var names = BuiltInFormulae.all.filter { $0.id != excludedID }.map(\.name)
+    private func storedUserName(for id: UUID) -> String? {
+        guard let data = try? Data(contentsOf: url(id)), let existing = try? Formula(data: data) else {
+            return nil
+        }
+        return existing.name
+    }
+    private func existingNames(excluding excludedID: UUID? = nil, includeBuiltIns: Bool = true) -> [String] {
+        let hidden = Set(readIndex().hiddenBuiltIns)
+        var names =
+            includeBuiltIns
+            ? BuiltInFormulae.all.filter { $0.id != excludedID && !hidden.contains($0.id) }.map(\.name)
+            : []
         guard FileManager.default.fileExists(atPath: directory.path),
             let files = try? FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: nil)
@@ -208,6 +218,11 @@ actor FormulaFiles {
             names.append(formula.name)
         }
         return names
+    }
+    private func preservesExistingUserName(_ id: UUID, proposed: String) -> Bool {
+        guard let existing = storedUserName(for: id) else { return false }
+        let trimmed = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return existing.caseInsensitiveCompare(trimmed) == .orderedSame
     }
     func save(_ formula: Formula) throws -> Formula {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -222,7 +237,10 @@ actor FormulaFiles {
     func update(_ formula: Formula) throws -> Formula {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var copy = formula
-        copy.name = try Formula.uniqueName(formula.name, existing: existingNames(excluding: formula.id))
+        let keepExistingName = preservesExistingUserName(formula.id, proposed: formula.name)
+        copy.name = try Formula.uniqueName(
+            formula.name,
+            existing: existingNames(excluding: formula.id, includeBuiltIns: !keepExistingName))
         try copy.data().write(to: url(copy.id), options: .atomic)
         var saved = readIndex()
         if !saved.order.contains(copy.id) { saved.order.append(copy.id) }
@@ -230,7 +248,9 @@ actor FormulaFiles {
         return copy
     }
     func rename(_ id: UUID, name: String, note: String) throws {
-        let unique = try Formula.uniqueName(name, existing: existingNames(excluding: id))
+        let keepExistingName = preservesExistingUserName(id, proposed: name)
+        let unique = try Formula.uniqueName(
+            name, existing: existingNames(excluding: id, includeBuiltIns: !keepExistingName))
         let data = try Formula.renaming(Data(contentsOf: url(id)), name: unique, note: note)
         try data.write(to: url(id), options: .atomic)
     }
@@ -260,23 +280,35 @@ actor FormulaFiles {
             FormulaLink.stripNonPortableFraming(&file)
             return file as NSDictionary
         }
-        guard let stored = try? Data(contentsOf: url(id)), let a = settings(stored), let b = settings(data)
+        let stored: Data?
+        if BuiltInFormulae.isBuiltIn(id) {
+            stored = try? BuiltInFormulae.all.first(where: { $0.id == id })?.data()
+        } else {
+            stored = try? Data(contentsOf: url(id))
+        }
+        guard let stored, let a = settings(stored), let b = settings(data)
         else { return false }
         return a == b
     }
     func add(_ incoming: Data, keepBoth: Bool) throws -> UUID {
         var data = try Formula.strippingAttachments(incoming)
         var formula = try Formula(data: data)
-        let exists = FileManager.default.fileExists(atPath: url(formula.id).path)
-        if exists {
+        if BuiltInFormulae.isBuiltIn(formula.id) {
+            let unique = try Formula.uniqueName(formula.name, existing: existingNames())
+            let copy = try Formula.duplicating(data, name: unique)
+            data = copy.data
+            formula = try Formula(data: data)
+        } else if FileManager.default.fileExists(atPath: url(formula.id).path) {
             if keepBoth {
                 let unique = try Formula.uniqueName(formula.name, existing: existingNames())
                 let copy = try Formula.duplicating(data, name: unique)
                 data = copy.data
                 formula = try Formula(data: data)
             } else {
+                let keepExistingName = preservesExistingUserName(formula.id, proposed: formula.name)
                 let unique = try Formula.uniqueName(
-                    formula.name, existing: existingNames(excluding: formula.id))
+                    formula.name,
+                    existing: existingNames(excluding: formula.id, includeBuiltIns: !keepExistingName))
                 if unique != formula.name {
                     data = try Formula.renaming(data, name: unique, note: formula.note)
                     formula = try Formula(data: data)
@@ -367,13 +399,31 @@ nonisolated struct FormulaFile: Transferable, Sendable {
     }
 }
 
+extension Formula {
+    /// Why a formula cannot be applied here, or nil when it can.
+    @MainActor func problem(luts: LUTLibrary) -> String? {
+        if parts.isEmpty {
+            return String(
+                localized: "formula.error.newer",
+                defaultValue: "This formula needs a newer version of SpektraCam.")
+        }
+        guard let missing = missingLUTs(installed: luts.availableIDs).first else { return nil }
+        return missing.name.isEmpty
+            ? String(localized: "formula.lut_missing_unnamed", defaultValue: "Needs a LUT that is not installed")
+            : String(localized: "formula.lut_missing", defaultValue: "Needs LUT: \(missing.name)")
+    }
+}
+
 extension FormulaLibrary {
     /// The file to share. With `carryingLUTs`, the installed LUT files the look uses go inside it.
     func file(_ formula: Formula, carryingLUTs luts: LUTLibrary? = nil) -> FormulaFile {
         var carried: [FormulaFile.Carried] = []
         if let luts, formula.parts.contains(.look) {
-            carried = luts.items.filter { formula.recipe.look.activeIdentifiers.contains($0.id) }.map {
-                .init(name: $0.name, url: luts.directory.appendingPathComponent($0.id).appendingPathExtension("cube"))
+            carried = luts.allAvailableItems.compactMap { item -> FormulaFile.Carried? in
+                guard formula.recipe.look.activeIdentifiers.contains(item.id),
+                    let url = luts.fileURL(for: item.id)
+                else { return nil }
+                return .init(name: item.name, url: url)
             }
         }
         return FormulaFile(

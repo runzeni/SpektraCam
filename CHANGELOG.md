@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2
+
+App Store update (build 13) for iPhone and iPad.
+
+- **Camera EZ Mode & As-Shot metering**: select any saved Formula (or the bundled `rxnCaption` and `rxnBW` starter Formulae) inside the viewfinder with optional **Apply Frame** brightline film-gate guides and **Apply Darkroom**, capturing at 12 MP and developing/exporting directly to Apple Photos in the background (keeping the negative in Library by default, or saving to Photos/App only); added **As Shot** metering (default for new edits) preserving native linear DNG `baselineExposure` and camera EV bias, persistent EV bias and format / `48 MP` memory across lens switches, and subtle shutter/lens/export haptics.
+- **Spectral Date & Data Back**: added `Darkroom → Date` exposing narrowband `586–630 nm` LED spectra directly onto the virtual emulsion before halation and grain, featuring calibrated `Micro 7-Seg`, `Classic 7-Seg`, `5×7 Matrix`, and `Autoboy` planar mesa/dot ROM (`rxnGlyph 1.0.0`) with classic caption presets, `135` and `120` film-rebate EXIF shooting data imprints, vertical camera hold orientation, and native zoomed Loupe rendering; refined halation multiplier range to `0×–20×`; added `1 × 1`, `4 × 5`, `11 × 14`, and `A4` Clean Print paper sizes.
+- **Built-in LUTs & Unified Formula Previews**: bundled 4 read-only starter 3D LUTs (`rxnExpired`, `rxnInsta`, `rxnX-Pro`, `rxnYellow`) alongside the built-in `rxnCaption` and `rxnBW` Formulae with Favorite / Hide / Restore support; unified the Editor info panel's Formula strip with Photo view's live-rendered preview tiles; fixed slider interaction teardown so Editor and Darkroom reliably refine back to full `2160 px` preview quality.
+- **Faster Library, Culling & Viewer**: rebuilt gallery on `UICollectionView` with exact-height scrolling and stepped `2 / 3 / 5`-column pinch zoom, `LibrarySchemaV4` **Starred (`★`)** filtering and batch actions, `Date Captured` vs. `Date Added` sorting, native Viewer bottom toolbar, and toolbar-anchored delete confirmations.
+- **History, Scoped Resets & Export Privacy**: persistent per-photo Undo/Redo history (`PhotoHistoryStore`) with memory-adaptive step limits, scoped resets (`Reset Crop`, `Reset Editor Edits`, `Reset Darkroom Edits`, `Revert to Original`), one-tap canvas `B&W` toggle, cropped Before/After option, image-only ROI histogram (excluding borders/edges), live-rendered Formula Card photo picker, bundled `Inter` (`SIL OFL 1.1`) typography, and lossless **Hide location** GPS toggle on Export.
+
 ## 1.1
 
 App Store update (build 12) for iPhone and iPad.

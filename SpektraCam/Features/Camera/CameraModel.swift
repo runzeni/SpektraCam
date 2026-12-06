@@ -153,16 +153,8 @@ import UIKit
         ezApplyDarkroom.toggle()
         Haptics.selection()
     }
-    @ObservationIgnored private let ezProcessor = CameraEZProcessor()
-    private struct EZSnapshot: Sendable {
-        let formula: Formula
-        let applyFrame: Bool
-        let applyDarkroom: Bool
-        let storage: CameraEZSettings.Storage
-        let sizeTier: PhotoExporter.SizeTier
-    }
-    @ObservationIgnored private var pendingEZByToken: [UUID: EZSnapshot] = [:]
-    @ObservationIgnored private var pendingEZByURL: [URL: EZSnapshot] = [:]
+    @ObservationIgnored private let ezCoordinator = CameraEZCoordinator.shared
+    @ObservationIgnored private var pendingEZByToken: [UUID: CameraEZSnapshot] = [:]
     private(set) var focusScreenPoint: CGPoint?
     private(set) var focusSettled = false
     @ObservationIgnored private var focusSettleTask: Task<Void, Never>?
@@ -413,14 +405,21 @@ import UIKit
         let token = thumbnailCoordinator.issueToken(
             format: format, highResolution: effectiveHighRes,
             standardMegapixels: standardMegapixels, flash: flashOn && flashAvailable)
-        if isEZActive, let formula = ezFormula {
-            pendingEZByToken[token.id] = EZSnapshot(
-                formula: formula,
-                applyFrame: ezApplyFrame,
-                applyDarkroom: ezApplyDarkroom,
-                storage: ezStorage,
-                sizeTier: CameraEZSettings.defaultSizeTier)
+        let capturedEZ: CameraEZSnapshot? =
+            if isEZActive, let formula = ezFormula {
+                CameraEZSnapshot(
+                    formula: formula,
+                    applyFrame: ezApplyFrame,
+                    applyDarkroom: ezApplyDarkroom,
+                    storage: ezStorage,
+                    sizeTier: CameraEZSettings.defaultSizeTier)
+            } else {
+                nil
+            }
+        if let capturedEZ {
+            pendingEZByToken[token.id] = capturedEZ
         }
+        let coordinator = ezCoordinator
         do {
             let ready = try await service.takePhoto(
                 token: token, rotation: source?.captureRotation ?? 90,
@@ -437,12 +436,35 @@ import UIKit
                 }
             ) { [weak self, library] outcome in
                 if let self {
-                    self.handleStoredCapture(outcome, fallbackToken: token, assertion: assertion)
-                } else if case .success = outcome {
-                    // Camera closed while ISP was finishing: import the durable inbox file anyway.
+                    self.handleStoredCapture(
+                        outcome, fallbackToken: token, fallbackEZ: capturedEZ, assertion: assertion)
+                } else if case .success(let stored) = outcome {
+                    // Camera closed while ISP was finishing: import the durable inbox file and
+                    // still complete EZ Mode development/export under the active save assertion.
+                    let canonicalURL = CameraInbox.canonicalURL(stored.url)
+                    if let capturedEZ {
+                        coordinator.register(capturedEZ, for: canonicalURL)
+                    }
                     Task { @MainActor in
                         defer { assertion.end() }
-                        _ = await library.recoverCaptureBatch()
+                        let report = await library.recoverCaptureBatch(includeQuarantined: false)
+                        for (url, photo) in report.importedByURL {
+                            let canonical = CameraInbox.canonicalURL(url)
+                            let shotEZ = coordinator.take(for: canonical)
+                                ?? (canonical == canonicalURL ? capturedEZ : nil)
+                            if let shotEZ {
+                                assertion.begin()
+                                await coordinator.processor.enqueue(
+                                    photo: photo,
+                                    formula: shotEZ.formula,
+                                    applyFrame: shotEZ.applyFrame,
+                                    applyDarkroom: shotEZ.applyDarkroom,
+                                    storage: shotEZ.storage,
+                                    sizeTier: shotEZ.sizeTier,
+                                    library: library,
+                                    onComplete: { assertion.end() })
+                            }
+                        }
                     }
                 } else {
                     assertion.end()
@@ -473,14 +495,15 @@ import UIKit
     private func handleStoredCapture(
         _ outcome: Result<CameraService.CaptureStoredResult, Error>,
         fallbackToken: CameraService.CaptureToken,
+        fallbackEZ: CameraEZSnapshot? = nil,
         assertion: BackgroundSaveAssertion
     ) {
         switch outcome {
         case .success(let stored):
-            let ezSnapshot = pendingEZByToken.removeValue(forKey: stored.token.id)
-            let standardizedURL = stored.url.standardizedFileURL
+            let ezSnapshot = pendingEZByToken.removeValue(forKey: stored.token.id) ?? fallbackEZ
+            let canonicalURL = CameraInbox.canonicalURL(stored.url)
             if let ezSnapshot {
-                pendingEZByURL[standardizedURL] = ezSnapshot
+                ezCoordinator.register(ezSnapshot, for: canonicalURL)
             }
             writeFailure = nil
             thumbnailCoordinator.didStoreToInbox(result: stored)
@@ -498,7 +521,7 @@ import UIKit
             }
             scheduleImport(
                 assertion: assertion,
-                fallbackEZ: ezSnapshot.map { (url: standardizedURL, snapshot: $0) })
+                fallbackEZ: ezSnapshot.map { (url: canonicalURL, snapshot: $0) })
         case .failure(let error):
             pendingEZByToken.removeValue(forKey: fallbackToken.id)
             thumbnailCoordinator.didFailWrite(for: fallbackToken)
@@ -521,11 +544,11 @@ import UIKit
     /// The capture is already safe in the inbox. Import it behind the next shot, one at a time.
     private func scheduleImport(
         assertion: BackgroundSaveAssertion,
-        fallbackEZ: (url: URL, snapshot: EZSnapshot)? = nil
+        fallbackEZ: (url: URL, snapshot: CameraEZSnapshot)? = nil
     ) {
         let previous = importTask
         let library = self.library
-        let processor = self.ezProcessor
+        let coordinator = self.ezCoordinator
         importTask = Task { @MainActor [weak self] in
             defer { assertion.end() }
             await previous?.value
@@ -533,12 +556,13 @@ import UIKit
             var preloaded: [UUID: CGImage?] = [:]
             var librarySavedCount = 0
             for (url, photo) in report.importedByURL {
-                let standardized = url.standardizedFileURL
+                let canonical = CameraInbox.canonicalURL(url)
                 preloaded[photo.id] = await library.images.cachedThumbnail(photo)
-                let shotEZ = self?.pendingEZByURL.removeValue(forKey: standardized)
-                    ?? (fallbackEZ?.url == standardized ? fallbackEZ?.snapshot : nil)
+                let shotEZ = coordinator.take(for: canonical)
+                    ?? (fallbackEZ?.url == canonical ? fallbackEZ?.snapshot : nil)
                 if let shotEZ {
-                    await processor.enqueue(
+                    assertion.begin()
+                    await coordinator.processor.enqueue(
                         photo: photo,
                         formula: shotEZ.formula,
                         applyFrame: shotEZ.applyFrame,
@@ -548,6 +572,7 @@ import UIKit
                         library: library,
                         onComplete: { [weak self] in
                             self?.syncButtonCapture()
+                            assertion.end()
                         })
                 }
                 if shotEZ?.storage != .photosOnly {
@@ -566,10 +591,33 @@ import UIKit
     func retryImport(includeQuarantined: Bool = false) async {
         let report = await library.recoverCaptureBatch(includeQuarantined: includeQuarantined)
         var preloaded: [UUID: CGImage?] = [:]
-        for photo in report.importedByURL.values {
+        var librarySavedCount = 0
+        let assertion = saveAssertion
+        for (url, photo) in report.importedByURL {
+            let canonical = CameraInbox.canonicalURL(url)
             preloaded[photo.id] = await library.images.cachedThumbnail(photo)
+            if let shotEZ = ezCoordinator.take(for: canonical) {
+                assertion.begin()
+                await ezCoordinator.processor.enqueue(
+                    photo: photo,
+                    formula: shotEZ.formula,
+                    applyFrame: shotEZ.applyFrame,
+                    applyDarkroom: shotEZ.applyDarkroom,
+                    storage: shotEZ.storage,
+                    sizeTier: shotEZ.sizeTier,
+                    library: library,
+                    onComplete: { [weak self] in
+                        self?.syncButtonCapture()
+                        assertion.end()
+                    })
+                if shotEZ.storage != .photosOnly {
+                    librarySavedCount += 1
+                }
+            } else {
+                librarySavedCount += 1
+            }
         }
-        savedCount += report.imported
+        savedCount += librarySavedCount
         applyRecoveryReport(report)
         thumbnailCoordinator.didRecoverImports(report.importedByURL, cachedThumbnails: preloaded)
         syncButtonCapture()
@@ -974,7 +1022,7 @@ nonisolated struct CameraThumbnailCoordinator: @unchecked Sendable {
     }
 
     mutating func didStoreToInbox(result: CameraService.CaptureStoredResult) {
-        inboxTokens[result.url.standardizedFileURL] = result.token
+        inboxTokens[CameraInbox.canonicalURL(result.url)] = result.token
         if let thumb = result.thumbnail {
             didReceiveStillPreview(token: result.token, image: thumb)
         }
@@ -998,7 +1046,7 @@ nonisolated struct CameraThumbnailCoordinator: @unchecked Sendable {
     ) -> LibraryPhoto? {
         var promoted: LibraryPhoto?
         for (url, photo) in importedByURL {
-            guard let token = inboxTokens.removeValue(forKey: url.standardizedFileURL) else {
+            guard let token = inboxTokens.removeValue(forKey: CameraInbox.canonicalURL(url)) else {
                 continue
             }
             guard token.sequence >= latestExposedSequence else { continue }

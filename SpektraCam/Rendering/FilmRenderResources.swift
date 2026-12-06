@@ -2,7 +2,7 @@ import Foundation
 
 /// Share model setup and one serial GPU worker across library, editor and export.
 actor FilmRenderResources {
-    private let directory: URL
+    nonisolated let directory: URL
     private var model: ModelLibrary?
     private var gpu: MetalFilmPipeline?
     private var pipelineKey: EditRecipe?

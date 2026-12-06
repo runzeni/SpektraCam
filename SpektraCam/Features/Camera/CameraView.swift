@@ -19,12 +19,10 @@ struct CameraView: View {
     @State private var interfaceOrientation: UIInterfaceOrientation = .portrait
     @State private var portraitFinderWidth: CGFloat = 340
     @State private var containerWidth: CGFloat = 393
-    @State private var navBarMargin: CGFloat? = nil
     @State private var glyphs = CameraGlyphRotation()
     private var systemVerticalBar: Bool { verticalBarEdge != nil }
     private var portraitOuterMargin: CGFloat {
         if systemVerticalBar { return 16 }
-        if let navBarMargin { return navBarMargin }
         return WorkspaceGrid.defaultOuterMargin(
             width: containerWidth, systemVerticalBar: false, isPad: !locksPortrait)
     }
@@ -55,7 +53,6 @@ struct CameraView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .onNavigationBarMargin { navBarMargin = $0 }
             .toolbar(wide || systemVerticalBar ? .hidden : .visible, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !wide && systemVerticalBar {
